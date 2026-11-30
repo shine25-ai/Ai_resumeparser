@@ -2,8 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { Save, Server, Key, Box, Cpu, AlertCircle, CheckCircle2, Info, ExternalLink } from 'lucide-react';
 import { SETTINGS_AI, apiFetch } from "../utils/Api";
 import AIUsageModal from './AIUsageModal';
+import { getStoredUser } from "./shell/navigation";
 
 export default function AIConfiguration() {
+  // Only the platform super admin may change the AI provider (PUT /settings/ai); others see it read-only.
+  const storedUser = getStoredUser() as { role?: string } | null;
+  const canEdit = String(storedUser?.role || "").toLowerCase() === "superadmin";
   const [config, setConfig] = useState({
     provider: 'groq',
     base_url: '',
@@ -97,7 +101,14 @@ export default function AIConfiguration() {
         </div>
       )}
 
+      {!canEdit && (
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
+          <Info className="w-4 h-4 shrink-0" />
+          The AI provider is set by the platform administrator. You can see the settings but not change them.
+        </div>
+      )}
       <form onSubmit={handleSave} className="space-y-6">
+        <fieldset disabled={!canEdit} className="space-y-6 disabled:opacity-80">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="md:col-span-2">
             <label className="block text-sm font-medium text-slate-700 mb-2">AI Provider</label>
@@ -182,7 +193,8 @@ export default function AIConfiguration() {
           </div>
         </div>
 
-        <div className="flex justify-end pt-4 border-t border-slate-200">
+        </fieldset>
+        {canEdit && <div className="flex justify-end pt-4 border-t border-slate-200">
           <button
             type="submit"
             disabled={saving}
@@ -191,7 +203,7 @@ export default function AIConfiguration() {
             {saving ? <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div> : <Save className="w-5 h-5" />}
             Save Configuration
           </button>
-        </div>
+        </div>}
       </form>
       
       {isUsageModalOpen && (
