@@ -355,7 +355,7 @@ export default function SuperAdminDashboard() {
               </button>
 
               <button
-                onClick={() => navigate("/users")}
+                onClick={() => navigate("/settings?tab=roles")}
                 className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 transition text-left cursor-pointer"
               >
                 <div className="flex items-center gap-2">
@@ -366,7 +366,7 @@ export default function SuperAdminDashboard() {
               </button>
 
               <button
-                onClick={() => navigate("/settings/platform")}
+                onClick={() => navigate("/settings?tab=branding")}
                 className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 transition text-left cursor-pointer"
               >
                 <div className="flex items-center gap-2">
@@ -388,7 +388,7 @@ export default function SuperAdminDashboard() {
               </button>
 
               <button
-                onClick={() => navigate("/plans")}
+                onClick={() => navigate("/platform/plans")}
                 className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 transition text-left cursor-pointer"
               >
                 <div className="flex items-center gap-2">
@@ -517,7 +517,7 @@ export default function SuperAdminDashboard() {
               <h2 className="text-sm font-bold text-slate-900">Recent Activity</h2>
             </div>
             <button
-              onClick={() => navigate("/audit")}
+              onClick={() => navigate("/audit-log")}
               className="text-xs font-semibold text-teal-600 hover:text-teal-800 cursor-pointer"
             >
               View All

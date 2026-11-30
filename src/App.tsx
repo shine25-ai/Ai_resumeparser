@@ -18,6 +18,8 @@ import InterviewEvaluations from "./pages/InterviewEvaluations";
 import AnalyticsReports from "./pages/AnalyticsReports";
 import Login from "./pages/Login";
 import AcceptInvite from "./pages/AcceptInvite";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import Settings from "./pages/Settings";
 import Companies from "./pages/Companies";
 import CreateCompany from "./pages/CreateCompany";
@@ -109,6 +111,8 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/:company/login" element={<Login />} />
           <Route path="/accept-invite" element={<AcceptInvite />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           {/* Public careers page: no login needed */}
           <Route path="/jobs" element={<CareersPage manageTitle />} />
           <Route path="/jobs/:jobId" element={<RedirectToJob />} />

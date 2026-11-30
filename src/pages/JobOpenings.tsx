@@ -61,7 +61,7 @@ function useJobPermissions() {
       const me = JSON.parse(localStorage.getItem("user") || "{}");
       const role = String(me.role || "").toLowerCase();
       const perms: string[] = me.permissions || [];
-      const all = role === "admin" || role === "superadmin" || perms.length === 0;
+      const all = role === "admin" || role === "superadmin" || !!me.is_superadmin || (role !== "viewer" && perms.length === 0);
       const can = (p: string) => all || perms.includes(p);
       return {
         create: can("jobs:create"),
@@ -660,15 +660,17 @@ export default function JobOpenings() {
               <table className="w-full min-w-[720px] text-sm">
                 <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
                   <tr>
-                    <th className="w-10 px-3 py-3">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all on this page"
-                        checked={allOnPage}
-                        onChange={() => setChecked((s) => { const n = new Set(s); pageRows.forEach((j) => (allOnPage ? n.delete(j.id) : n.add(j.id))); return n; })}
-                        className="accent-indigo-600"
-                      />
-                    </th>
+                    {(perms.publish || perms.remove) && (
+                      <th className="w-10 px-3 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all on this page"
+                          checked={allOnPage}
+                          onChange={() => setChecked((s) => { const n = new Set(s); pageRows.forEach((j) => (allOnPage ? n.delete(j.id) : n.add(j.id))); return n; })}
+                          className="accent-indigo-600"
+                        />
+                      </th>
+                    )}
                     <th className="px-3 py-3">#</th>
                     <th className="px-3 py-3">Job Title</th>
                     <th className="px-3 py-3">Department</th>
@@ -682,15 +684,17 @@ export default function JobOpenings() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
-                    <tr><td colSpan={10} className="px-4 py-6 text-slate-500"><Loader2 size={14} className="mr-2 inline animate-spin" />Loading jobs…</td></tr>
+                    <tr><td colSpan={perms.publish || perms.remove ? 10 : 9} className="px-4 py-6 text-slate-500"><Loader2 size={14} className="mr-2 inline animate-spin" />Loading jobs…</td></tr>
                   ) : shown.length === 0 ? (
-                    <tr><td colSpan={10} className="px-4 py-6 text-slate-500">{jobs.length ? "No jobs match these filters." : "No jobs yet. Create your first job opening."}</td></tr>
+                    <tr><td colSpan={perms.publish || perms.remove ? 10 : 9} className="px-4 py-6 text-slate-500">{jobs.length ? "No jobs match these filters." : perms.create ? "No jobs yet. Create your first job opening." : "No jobs yet."}</td></tr>
                   ) : (
                     pageRows.map((j, i) => (
                       <tr key={j.id} className={`cursor-pointer ${j.id === panelId ? "bg-indigo-50/60" : "hover:bg-slate-50"}`} onClick={() => openPanel(j.id)}>
-                        <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-                          <input type="checkbox" aria-label={`Select ${j.title}`} checked={checked.has(j.id)} onChange={() => setChecked((s) => { const n = new Set(s); if (n.has(j.id)) n.delete(j.id); else n.add(j.id); return n; })} className="accent-indigo-600" />
-                        </td>
+                        {(perms.publish || perms.remove) && (
+                          <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                            <input type="checkbox" aria-label={`Select ${j.title}`} checked={checked.has(j.id)} onChange={() => setChecked((s) => { const n = new Set(s); if (n.has(j.id)) n.delete(j.id); else n.add(j.id); return n; })} className="accent-indigo-600" />
+                          </td>
+                        )}
                         <td className="px-3 py-3 text-slate-500 tabular-nums">{(page - 1) * PAGE_SIZE + i + 1}</td>
                         <td className="px-3 py-3">
                           <p className="font-semibold text-slate-900">{j.title}</p>

@@ -37,7 +37,8 @@ import {
   type DuplicateGroup,
 } from "../utils/candidatesApi";
 import { fetchJobOpenings, type JobOpening } from "../utils/jobsApi";
-import { apiFetch } from "../utils/Api";
+import { apiFetch, BASE_URL } from "../utils/Api";
+import { allowed, getStoredUser } from "../components/shell/navigation";
 
 const STAGES = [
   "All",
@@ -63,6 +64,10 @@ const getInitials = (name?: string) => {
 export default function CandidateDatabase() {
   const { toast, confirm } = useFeedback();
   const [searchParams] = useSearchParams();
+  const currentUser = getStoredUser();
+  const canEditCandidates = allowed(currentUser, "candidates:edit");
+  const canExportCandidates = allowed(currentUser, "candidates:export");
+  const canBulkSelect = canEditCandidates || canExportCandidates;
 
   // Data states
   const [candidates, setCandidates] = useState<CandidateItem[]>([]);
@@ -112,9 +117,9 @@ export default function CandidateDatabase() {
     fetchJobOpenings()
       .then((res: any) => setOpenings(Array.isArray(res) ? res : res.items || []))
       .catch(() => {});
-    apiFetch("/users")
+    apiFetch(`${BASE_URL}/users`)
       .then((res) => res.json())
-      .then((data) => setCompanyUsers(data?.data?.items || data?.data || []))
+      .then((data) => setCompanyUsers(data?.data?.users || data?.data?.items || (Array.isArray(data?.data) ? data.data : [])))
       .catch(() => {});
   }, []);
 
@@ -296,7 +301,7 @@ export default function CandidateDatabase() {
         </div>
 
         <div className="flex items-center gap-3">
-          {stats.possible_duplicates > 0 && (
+          {canEditCandidates && stats.possible_duplicates > 0 && (
             <button
               onClick={handleOpenDuplicates}
               className="inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-sm font-semibold text-amber-800 shadow-sm transition hover:bg-amber-100"
@@ -306,13 +311,15 @@ export default function CandidateDatabase() {
             </button>
           )}
 
-          <button
-            onClick={handleExportCSV}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
-          >
-            <Download size={16} />
-            <span>Export CSV</span>
-          </button>
+          {canExportCandidates && (
+            <button
+              onClick={handleExportCSV}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+            >
+              <Download size={16} />
+              <span>Export CSV</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -322,15 +329,19 @@ export default function CandidateDatabase() {
         <StatCard label="In Pipeline" value={stats.active_pipeline} icon={<Layers size={20} />} tone="violet" />
         <StatCard label="Hired" value={stats.hired} icon={<UserCheck size={20} />} tone="green" />
         <div
-          onClick={handleOpenDuplicates}
-          className="cursor-pointer rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-amber-400 hover:shadow"
+          onClick={canEditCandidates ? handleOpenDuplicates : undefined}
+          className={`rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition ${
+            canEditCandidates ? "cursor-pointer hover:border-amber-400 hover:shadow" : ""
+          }`}
         >
           <div className="flex items-center justify-between text-slate-500">
             <span className="text-sm font-medium">Possible Duplicates</span>
             <AlertTriangle size={20} className="text-amber-500" />
           </div>
           <div className="mt-2 text-2xl font-bold text-amber-700">{stats.possible_duplicates}</div>
-          <div className="mt-1 text-xs text-amber-600 font-medium hover:underline">Review &amp; merge &rarr;</div>
+          {canEditCandidates && (
+            <div className="mt-1 text-xs text-amber-600 font-medium hover:underline">Review &amp; merge &rarr;</div>
+          )}
         </div>
       </div>
 
@@ -485,14 +496,16 @@ export default function CandidateDatabase() {
           <table className="w-full text-left text-sm text-slate-600">
             <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="w-12 px-4 py-3.5 text-center">
-                  <input
-                    type="checkbox"
-                    checked={candidates.length > 0 && selectedIds.length === candidates.length}
-                    onChange={(e) => handleSelectAll(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                </th>
+                {canBulkSelect && (
+                  <th className="w-12 px-4 py-3.5 text-center">
+                    <input
+                      type="checkbox"
+                      checked={candidates.length > 0 && selectedIds.length === candidates.length}
+                      onChange={(e) => handleSelectAll(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3.5">Candidate</th>
                 <th className="px-4 py-3.5">Role &amp; Experience</th>
                 <th className="px-4 py-3.5">Location</th>
@@ -505,14 +518,14 @@ export default function CandidateDatabase() {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={canBulkSelect ? 8 : 7} className="py-12 text-center text-slate-400">
                     <RefreshCw className="mx-auto mb-2 animate-spin" size={24} />
                     Loading candidates...
                   </td>
                 </tr>
               ) : candidates.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={canBulkSelect ? 8 : 7} className="py-12 text-center text-slate-400">
                     <User className="mx-auto mb-2 text-slate-300" size={36} />
                     No candidates found matching the active filters.
                   </td>
@@ -528,14 +541,16 @@ export default function CandidateDatabase() {
                       key={c.id}
                       className={`transition hover:bg-slate-50/80 ${isChecked ? "bg-indigo-50/40" : ""}`}
                     >
-                      <td className="px-4 py-3.5 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleToggleSelect(c.id)}
-                          className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                        />
-                      </td>
+                      {canBulkSelect && (
+                        <td className="px-4 py-3.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => handleToggleSelect(c.id)}
+                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                        </td>
+                      )}
 
                       {/* Candidate Avatar & Details */}
                       <td className="px-4 py-3.5">
@@ -673,28 +688,34 @@ export default function CandidateDatabase() {
       </div>
 
       {/* ── Bulk Actions Floating Toolbar ── */}
-      {selectedIds.length > 0 && (
+      {canBulkSelect && selectedIds.length > 0 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full border border-slate-300 bg-slate-900 px-6 py-3 text-white shadow-2xl animate-in slide-in-from-bottom-6">
           <span className="text-sm font-semibold">{selectedIds.length} candidates selected</span>
           <div className="h-4 w-px bg-slate-700" />
-          <button
-            onClick={() => setBulkTagModalOpen(true)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
-          >
-            <Tag size={14} /> Add Tag
-          </button>
-          <button
-            onClick={() => setBulkOwnerModalOpen(true)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
-          >
-            <UserPlus size={14} /> Assign Owner
-          </button>
-          <button
-            onClick={handleExportCSV}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
-          >
-            <Download size={14} /> Export
-          </button>
+          {canEditCandidates && (
+            <>
+              <button
+                onClick={() => setBulkTagModalOpen(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
+              >
+                <Tag size={14} /> Add Tag
+              </button>
+              <button
+                onClick={() => setBulkOwnerModalOpen(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
+              >
+                <UserPlus size={14} /> Assign Owner
+              </button>
+            </>
+          )}
+          {canExportCandidates && (
+            <button
+              onClick={handleExportCSV}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
+            >
+              <Download size={14} /> Export
+            </button>
+          )}
           <div className="h-4 w-px bg-slate-700" />
           <button
             onClick={() => setSelectedIds([])}
@@ -884,12 +905,14 @@ export default function CandidateDatabase() {
                                   <strong>Role:</strong> {sec.current_role || "Unlisted"} &middot; {sec.total_experience_years || 0} yrs
                                 </div>
                               </div>
-                              <button
-                                onClick={() => handleMerge(primary.id, sec.id, sec.full_name)}
-                                className="mt-3 w-full rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700 text-center"
-                              >
-                                Merge into Primary &rarr;
-                              </button>
+                              {canEditCandidates && (
+                                <button
+                                  onClick={() => handleMerge(primary.id, sec.id, sec.full_name)}
+                                  className="mt-3 w-full rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700 text-center"
+                                >
+                                  Merge into Primary &rarr;
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
