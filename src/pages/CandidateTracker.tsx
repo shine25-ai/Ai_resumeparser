@@ -3,7 +3,19 @@ import { useParams } from 'react-router-dom';
 import { CheckCircle2, Clock, Calendar, Sparkles, AlertCircle, Loader2 } from 'lucide-react';
 import { fetchPublicTrackingStatus, type PublicTrackStatus } from '../utils/atsApi';
 
-const STEPS = ['Screening', 'Interviewing', 'Offer', 'Hired'];
+const STEPS = ['Applied', 'Screening', 'Interviewing', 'Offer', 'Hired'];
+
+/** The candidate-facing step for a pipeline stage name (companies can rename or add stages). -1 = closed. */
+function stepIndex(stage: string | undefined): number {
+  const s = (stage || '').trim().toLowerCase();
+  if (!s) return 0;
+  if (s === 'closed' || s.includes('reject') || s.includes('withdraw')) return -1;
+  if (s.includes('hire') || s.includes('join')) return 4;
+  if (s.includes('offer') || s.includes('select')) return 3;
+  if (s.includes('interview')) return 2;
+  if (s.includes('screen') || s.includes('shortlist') || s.includes('review')) return 1;
+  return 0;
+}
 
 export default function CandidateTracker() {
   const { token } = useParams();
@@ -20,9 +32,7 @@ export default function CandidateTracker() {
   }, [token]);
 
   const currentIdx = data
-    ? data.current_stage === 'Closed'
-      ? -1
-      : Math.max(0, STEPS.indexOf(data.current_stage))
+    ? stepIndex(data.current_stage)
     : 0;
 
   return (
@@ -59,7 +69,7 @@ export default function CandidateTracker() {
               <p className="text-xs text-slate-500 mt-0.5">{data.company}</p>
             </div>
 
-            {data.current_stage === 'Closed' ? (
+            {currentIdx === -1 ? (
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
                 This application is currently marked as <strong>Closed</strong>. Thank you for your
                 time and interest—we will keep your profile on file for future roles.
