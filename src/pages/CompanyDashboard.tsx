@@ -27,6 +27,7 @@ import {
   fetchCompanyDashboard,
   type CompanyDashboardData,
 } from "../utils/analyticsApi";
+import { allowed, getStoredUser } from "../components/shell/navigation";
 
 export default function CompanyDashboard() {
   const navigate = useNavigate();
@@ -35,15 +36,9 @@ export default function CompanyDashboard() {
   const [data, setData] = useState<CompanyDashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Get active company name from localStorage
-  const userCompany = (() => {
-    try {
-      const u = JSON.parse(localStorage.getItem("user") || "null");
-      return u?.company_name || "ShineLogics";
-    } catch {
-      return "ShineLogics";
-    }
-  })();
+  const currentUser = getStoredUser();
+  const userCompany = currentUser?.company_name || "ShineLogics";
+  const canCreateJob = allowed(currentUser, "jobs:create");
 
   const loadData = async (rangeDays: number) => {
     setLoading(true);
@@ -102,13 +97,15 @@ export default function CompanyDashboard() {
             </select>
           </div>
 
-          <button
-            onClick={() => navigate("/jobs")}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition cursor-pointer"
-          >
-            <Plus size={15} />
-            <span>Create Job Opening</span>
-          </button>
+          {canCreateJob && (
+            <button
+              onClick={() => navigate("/job-openings/new")}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+            >
+              <Plus size={15} />
+              <span>Create Job Opening</span>
+            </button>
+          )}
 
           <button
             onClick={() => loadData(days)}
@@ -333,7 +330,7 @@ export default function CompanyDashboard() {
                 <h2 className="text-sm font-bold text-slate-900">Recent Job Openings</h2>
               </div>
               <button
-                onClick={() => navigate("/jobs")}
+                onClick={() => navigate("/job-openings")}
                 className="text-xs font-semibold text-teal-600 hover:text-teal-800 cursor-pointer"
               >
                 View All Jobs →
@@ -434,7 +431,7 @@ export default function CompanyDashboard() {
                 <h2 className="text-sm font-bold text-slate-900">Recent Candidates</h2>
               </div>
               <button
-                onClick={() => navigate("/pipeline")}
+                onClick={() => navigate("/database")}
                 className="text-xs font-semibold text-teal-600 hover:text-teal-800 cursor-pointer"
               >
                 View All Candidates →

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Lock, Mail, ArrowRight, AlertCircle, Building2, ShieldCheck, ArrowLeft, KeyRound } from "lucide-react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Lock, Mail, ArrowRight, AlertCircle, Building2, CheckCircle2, ShieldCheck, ArrowLeft, KeyRound } from "lucide-react";
 import { confirmMfaSetup, loginUser, startMfaSetup, verifyMfaLogin, type AuthSuccessResult, type LoginPayload, type MfaSetup } from "../utils/Api";
 import { assetUrl, useTheme } from "../theme/ThemeProvider";
 import { rememberLoginCompany } from "../theme/brandingCache";
@@ -147,6 +147,13 @@ export default function Login() {
               </p>
 
               <div className="bg-white border border-slate-200 rounded-2xl p-7 shadow-sm">
+                {(location.state as { message?: string } | null)?.message && (
+                  <div className="mb-5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-3 text-emerald-700 text-sm">
+                    <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
+                    <span>{(location.state as { message?: string }).message}</span>
+                  </div>
+                )}
+
                 {error && (
                   <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-3 text-red-600 text-sm">
                     <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
@@ -213,7 +220,11 @@ export default function Login() {
                   </button>
                 </form>
               </div>
-              <p className="mt-6 text-center text-xs text-slate-400">Forgot your password? Ask your company administrator to reset it.</p>
+              <p className="mt-6 text-center text-xs text-slate-500">
+                <Link to="/forgot-password" className="font-medium text-indigo-600 hover:text-indigo-700 hover:underline">
+                  Forgot password?
+                </Link>
+              </p>
             </>
           ) : (
             <>
