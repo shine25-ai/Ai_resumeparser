@@ -7,7 +7,7 @@ candidate step. Uses an in-memory database.
 import pytest
 
 from scripts.migrate_candidates import _years
-from scripts.migrate_dev_to_staging import gap_report, normalise_jobs, split_companies
+from scripts.migrate_dev_to_staging import gap_report, normalise_jobs, place_late_resumes, relink_applications, split_companies
 from tests.fake_mongo import FakeDatabase
 
 DP = "co-dp"
@@ -83,3 +83,48 @@ async def test_gap_report_flags_a_job_in_the_wrong_company():
 @pytest.mark.parametrize("raw,expected", [(5, 5.0), ("5", 5.0), ("5.5 years", 5.5), ("", None), (None, None), ("n/a", None)])
 def test_parsed_experience_becomes_a_number_or_nothing(raw, expected):
     assert _years(raw) == expected
+
+
+@pytest.mark.asyncio
+async def test_resumes_uploaded_after_the_split_go_to_the_uploaders_company():
+    db = FakeDatabase()
+    db["migrations"].docs = [{"_id": "tenancy_resume_split_v1"}]
+    db["users"].docs = [{"id": "u1", "email": "chandru@shinelogics.com", "company_id": "default"},
+                        {"id": "u2", "email": "dan@datapattern.ai", "company_id": DP}]
+    db["job_openings"].docs = [{"id": "j1", "company_id": DP}]
+    db["resumes"].docs = [
+        {"id": "r1", "uploaded_by_email": "Chandru@Shinelogics.com"},
+        {"id": "r2", "uploaded_by_user_id": "u2"},
+        {"id": "r3", "job_opening_id": "j1"},
+        {"id": "r4"},
+        {"id": "r5", "company_id": DP},
+    ]
+    assert await place_late_resumes(db, {}) == 4
+    assert {r["id"]: r["company_id"] for r in db["resumes"].docs} == {"r1": "default", "r2": DP, "r3": DP, "r4": "default", "r5": DP}
+
+
+@pytest.mark.asyncio
+async def test_late_resume_placement_waits_for_the_split_itself():
+    db = FakeDatabase()
+    db["resumes"].docs = [{"id": "r1"}]
+    assert await place_late_resumes(db, {}) == 0 and "company_id" not in db["resumes"].docs[0]
+
+
+@pytest.mark.asyncio
+async def test_application_with_a_replaced_resume_points_at_the_newest_one_in_its_company():
+    db = FakeDatabase()
+    db["resumes"].docs = [
+        {"id": "old-dp", "company_id": DP, "parsed_data": {"email": "a@x.com"}, "upload_date": "2026-11-01"},
+        {"id": "new-dp", "company_id": DP, "parsed_data": {"email": "A@x.com"}, "upload_date": "2026-11-20"},
+        {"id": "other-co", "company_id": "default", "parsed_data": {"email": "a@x.com"}, "upload_date": "2026-11-25"},
+    ]
+    db["job_applications"].docs = [
+        {"id": "a1", "company_id": DP, "resume_id": "gone", "applicant_email": "a@x.com"},
+        {"id": "a2", "company_id": DP, "resume_id": "gone", "applicant_email": "nobody@x.com"},
+        {"id": "a3", "company_id": DP, "resume_id": "old-dp", "applicant_email": "a@x.com"},
+    ]
+    assert await relink_applications(db) == 1
+    apps = {a["id"]: a for a in db["job_applications"].docs}
+    assert apps["a1"]["resume_id"] == "new-dp" and apps["a1"]["previous_resume_id"] == "gone"
+    assert apps["a2"]["resume_id"] == "gone"  # no resume for that person: left for a person to decide
+    assert apps["a3"]["resume_id"] == "old-dp"  # still exists: untouched

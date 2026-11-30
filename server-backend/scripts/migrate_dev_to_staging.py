@@ -47,7 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from motor.motor_asyncio import AsyncIOMotorClient  # noqa: E402
 
-from app.core.tenant import TENANT_COLLECTIONS, ScopedDatabase, company_scope  # noqa: E402
+from app.core.tenant import SHARED_READ_COLLECTIONS, TENANT_COLLECTIONS, ScopedDatabase, company_scope  # noqa: E402
 
 BATCH = 500
 # Caches keyed by search text: rebuilt on demand, never worth copying.
@@ -104,10 +104,70 @@ async def split_companies(db) -> Dict[str, int]:
             if cid and d.get("id"):
                 await db[coll].update_one({"id": d["id"]}, {"$set": {"company_id": cid}})
                 matched[coll] += 1
+    late = await place_late_resumes(db, by_name)
     await bootstrap_companies(db)
     stats = {k: v for k, v in (await migrate_to_companies(db)).items() if v}
-    stats.update({f"{k} matched by company name": v for k, v in matched.items()})
+    stats.update({f"{k} matched by company name": v for k, v in matched.items() if v})
+    if late:
+        stats["resumes uploaded after the split, placed"] = late
     return stats
+
+
+async def place_late_resumes(db, by_name: Dict[str, str]) -> int:
+    """
+    The one-time resume split leaves a marker, so resumes uploaded afterwards by code that didn't record a company
+    are never placed and nobody can see them. Give each the uploader's company, else its job's company, else the
+    company it names, else the default company. Their interviews and logs then follow them (migrate_to_companies).
+    Only runs when the split marker exists; before that, the split itself places every resume.
+    """
+    if not await db["migrations"].find_one({"_id": "tenancy_resume_split_v1"}):
+        return 0
+    user_company: Dict[str, str] = {}
+    async for u in db["users"].find({"company_id": {"$nin": [None, ""]}}, {"_id": 0, "id": 1, "email": 1, "company_id": 1}):
+        for key in (u.get("id"), (u.get("email") or "").strip().lower()):
+            if key:
+                user_company[key] = u["company_id"]
+    job_company = {j["id"]: j["company_id"] async for j in db["job_openings"].find(
+        {"company_id": {"$nin": [None, ""]}}, {"_id": 0, "id": 1, "company_id": 1})}
+    placed = 0
+    async for r in db["resumes"].find({"company_id": {"$in": [None, ""]}}, {"_id": 0}):
+        cid = (user_company.get(r.get("uploaded_by_user_id") or r.get("user_id") or "")
+               or user_company.get((r.get("uploaded_by_email") or "").strip().lower())
+               or job_company.get(r.get("job_opening_id") or "")
+               or by_name.get((r.get("company_name") or "").strip().lower())
+               or "default")
+        await db["resumes"].update_one({"id": r["id"]}, {"$set": {"company_id": cid, "company_ids": [cid]}})
+        placed += 1
+    return placed
+
+
+async def relink_applications(db) -> int:
+    """
+    An application whose resume no longer exists (it was replaced when the person uploaded again) is pointed at the
+    newest resume with the same email in the same company, so the reviewer sees a CV and it joins the candidate.
+    """
+    def email_of(r: Dict[str, Any]) -> str:
+        return ((r.get("parsed_data") or {}).get("email") or r.get("email") or r.get("applicant_email") or "").strip().lower()
+
+    resume_ids = set()
+    newest: Dict[tuple, Dict[str, Any]] = {}
+    async for r in db["resumes"].find({}, {"_id": 0, "id": 1, "company_id": 1, "parsed_data.email": 1, "email": 1,
+                                          "applicant_email": 1, "upload_date": 1}):
+        resume_ids.add(r["id"])
+        key = (r.get("company_id"), email_of(r))
+        if key[1] and str(r.get("upload_date") or "") >= str((newest.get(key) or {}).get("upload_date") or ""):
+            newest[key] = r
+    fixed = 0
+    async for a in db["job_applications"].find({"resume_id": {"$nin": [None, ""]}}, {"_id": 0, "id": 1, "resume_id": 1,
+                                                                                   "company_id": 1, "applicant_email": 1}):
+        if a["resume_id"] in resume_ids:
+            continue
+        match = newest.get((a.get("company_id"), (a.get("applicant_email") or "").strip().lower()))
+        if match:
+            await db["job_applications"].update_one({"id": a["id"]}, {"$set": {"resume_id": match["id"],
+                                                                                "previous_resume_id": a["resume_id"]}})
+            fixed += 1
+    return fixed
 
 
 async def normalise_jobs(db) -> Dict[str, int]:
@@ -170,6 +230,8 @@ async def gap_report(db) -> Dict[str, Any]:
     leftover = {}
     for coll in sorted(TENANT_COLLECTIONS & existing):
         q = dict(no_company)
+        if coll in SHARED_READ_COLLECTIONS - {"roles"}:
+            continue  # records with no company are the platform-wide defaults every company reads
         if coll == "roles":
             q = {"$and": [no_company, {"is_system": {"$ne": True}}]}
         if coll == "settings":
@@ -364,6 +426,7 @@ async def main() -> int:
         print("  ", await split_companies(dst) or "nothing to change (already split)")
 
         print("   old job fields:", await normalise_jobs(dst) or "none")
+        print("   applications re-pointed at the person's current resume:", await relink_applications(dst))
         print("3. Super admin …")
         print("  ", await promote_admin(dst, args.admin_email))
 
