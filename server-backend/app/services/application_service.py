@@ -19,6 +19,7 @@ with `candidate_ref`.
 """
 
 import hashlib
+import html
 import io
 import json
 import os
@@ -577,6 +578,7 @@ class ApplicationService:
         # The resume service saved its own copy of the file, so the draft and its file can go.
         await self._drop_drafts({"id": draft["id"]})
         # Tell the staff who review applications (candidates:edit) that one arrived.
+        from app.services.mailer import send_company_email
         from app.services.notification_service import NotificationService
         who = (personal.get("full_name") or email).strip()
         await NotificationService(self.db).notify_permission(
@@ -587,6 +589,51 @@ class ApplicationService:
             link=f"/applications?id={application['id']}",
             company_id=ref.get("company_id"),
         )
+
+        # Email every address in the job's notify_emails, and optionally confirm to the candidate.
+        company_id = ref.get("company_id")
+        company_name = company.get("name") or ref.get("company_name") or ""
+        notify_emails = [str(addr).strip() for addr in (opening.get("notify_emails") or []) if addr and str(addr).strip()]
+        for addr in notify_emails:
+            try:
+                await send_company_email(
+                    self.db,
+                    to_emails=[addr],
+                    subject=f"New application for {opening['title']} — {who}",
+                    html_body=(
+                        f"<p>Hello,</p>"
+                        f"<p><b>{html.escape(who)}</b> ({html.escape(email)}) has submitted an application for "
+                        f"<b>{html.escape(opening['title'])}</b>.</p>"
+                    ),
+                    company_id=company_id,
+                    template_name="application_notify",
+                )
+            except Exception as exc:
+                logger.warning(f"Application notify email to '{addr}' failed: {exc}")
+
+        send_confirmation = (
+            True
+            if opening.get("send_candidate_confirmation") is None
+            else bool(opening.get("send_candidate_confirmation"))
+        )
+        if send_confirmation and email:
+            try:
+                at_company = f" at <b>{html.escape(company_name)}</b>" if company_name else ""
+                await send_company_email(
+                    self.db,
+                    to_emails=[email],
+                    subject=f"Application received: {opening['title']}" + (f" at {company_name}" if company_name else ""),
+                    html_body=(
+                        f"<p>Dear {html.escape(who)},</p>"
+                        f"<p>Thank you for applying for <b>{html.escape(opening['title'])}</b>{at_company}. "
+                        f"We have received your application and our team will review it shortly.</p>"
+                    ),
+                    company_id=company_id,
+                    template_name="application_confirmation",
+                )
+            except Exception as exc:
+                logger.warning(f"Candidate confirmation email to '{email}' failed: {exc}")
+
         return {
             "application_id": application["id"], "opening_title": opening["title"], "company_name": company.get("name"),
             "submitted_at": application["submitted_at"],

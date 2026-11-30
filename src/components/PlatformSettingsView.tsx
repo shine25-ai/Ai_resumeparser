@@ -465,7 +465,7 @@ export default function PlatformSettingsView() {
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs">
               <Link
-                to="/plans"
+                to="/platform/plans"
                 className="flex items-center justify-between rounded-xl border border-slate-200 p-3 hover:bg-indigo-50 hover:border-indigo-200 transition-colors group"
               >
                 <div>
@@ -498,7 +498,7 @@ export default function PlatformSettingsView() {
               </Link>
 
               <Link
-                to="/audit"
+                to="/audit-log"
                 className="flex items-center justify-between rounded-xl border border-slate-200 p-3 hover:bg-indigo-50 hover:border-indigo-200 transition-colors group"
               >
                 <div>

@@ -36,6 +36,11 @@ async def bootstrap_companies(db: AsyncIOMotorDatabase) -> None:
     await companies.collection.create_index("id", unique=True)
     default = await companies.ensure_default()
     ref = {"company_id": default["id"], "company_name": default["name"]}
+    try:
+        from app.services.evaluation_service import ensure_default_evaluation_form
+        await ensure_default_evaluation_form(db, default["id"])
+    except Exception as exc:
+        logger.warning(f"Could not ensure default evaluation criteria for '{default['name']}': {exc}")
 
     roles = await db[JOB_OPENINGS_COLLECTION].update_many({"company_id": {"$exists": False}}, {"$set": ref})
 

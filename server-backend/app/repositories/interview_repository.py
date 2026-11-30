@@ -57,6 +57,7 @@ class InterviewRepository(BaseRepository):
         self,
         candidate_id: Optional[str] = None,
         interviewer_id: Optional[str] = None,
+        assigned_user_id: Optional[str] = None,
         client_id: Optional[str] = None,
         status: Optional[Any] = None,
         interview_type: Optional[Any] = None,
@@ -79,14 +80,27 @@ class InterviewRepository(BaseRepository):
         if candidate_id:
             and_conditions.append({"candidate_id": candidate_id})
 
+        if assigned_user_id:
+            uid = assigned_user_id.strip()
+            and_conditions.append({
+                "$or": [
+                    {"interviewer_id": uid},
+                    {"evaluator_user_id": uid},
+                    {"interviewers.interviewer_id": uid},
+                    {"interviewers.evaluator_user_id": uid},
+                ]
+            })
+
         if interviewer_id:
             iid = interviewer_id.strip()
             and_conditions.append({
                 "$or": [
                     {"interviewer_id": iid},
+                    {"evaluator_user_id": iid},
                     {"interviewer_email": {"$regex": f"^{re.escape(iid)}$", "$options": "i"}},
                     {"interviewer_name": {"$regex": re.escape(iid), "$options": "i"}},
                     {"interviewers.interviewer_id": iid},
+                    {"interviewers.evaluator_user_id": iid},
                     {"interviewers.interviewer_email": {"$regex": f"^{re.escape(iid)}$", "$options": "i"}},
                     {"interviewers.interviewer_name": {"$regex": re.escape(iid), "$options": "i"}},
                 ]
@@ -180,6 +194,7 @@ class InterviewRepository(BaseRepository):
         self,
         candidate_id: Optional[str] = None,
         interviewer_id: Optional[str] = None,
+        assigned_user_id: Optional[str] = None,
         client_id: Optional[str] = None,
         status: Optional[Any] = None,
         interview_type: Optional[Any] = None,
@@ -201,6 +216,7 @@ class InterviewRepository(BaseRepository):
         query = self._build_filter_query(
             candidate_id=candidate_id,
             interviewer_id=interviewer_id,
+            assigned_user_id=assigned_user_id,
             client_id=client_id,
             status=status,
             interview_type=interview_type,
@@ -229,6 +245,7 @@ class InterviewRepository(BaseRepository):
         self,
         candidate_id: Optional[str] = None,
         interviewer_id: Optional[str] = None,
+        assigned_user_id: Optional[str] = None,
         client_id: Optional[str] = None,
         status: Optional[Any] = None,
         interview_type: Optional[Any] = None,
@@ -248,6 +265,7 @@ class InterviewRepository(BaseRepository):
         query = self._build_filter_query(
             candidate_id=candidate_id,
             interviewer_id=interviewer_id,
+            assigned_user_id=assigned_user_id,
             client_id=client_id,
             status=status,
             interview_type=interview_type,

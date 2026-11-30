@@ -81,10 +81,10 @@ export const PLATFORM_NAV: NavItem[] = [
 export const COMPANY_NAV: NavItem[] = [
   { key: "dashboard", label: "Dashboard", path: "/", icon: <LayoutDashboard size={I} />, perm: "dashboard" },
   {
-    key: "jobs", label: "Jobs & Openings", path: "/job-openings", icon: <Briefcase size={I} />, perm: "upload",
+    key: "jobs", label: "Jobs & Openings", path: "/job-openings", icon: <Briefcase size={I} />, perm: "jobs:view",
     children: [
       { label: "All Job Openings", path: "/job-openings" },
-      { label: "Create Job Opening", path: "/job-openings/new" },
+      { label: "Create Job Opening", path: "/job-openings/new", perm: "jobs:create" },
       { label: "Job Templates", path: "/job-openings?view=templates" },
     ],
   },
@@ -94,6 +94,7 @@ export const COMPANY_NAV: NavItem[] = [
       { label: "All Candidates", path: "/database" },
       { label: "Applications", path: "/applications" },
       { label: "Upload Resumes", path: "/upload", perm: "upload" },
+      { label: "Resume Templates", path: "/resume-templates", perm: "upload" },
       { label: "JD Match", path: "/jd-match", perm: "jd-match" },
       { label: "Skill Intelligence", path: "/skills", perm: "jd-match" },
     ],
@@ -115,7 +116,7 @@ export const COMPANY_NAV: NavItem[] = [
     children: [
       { label: "Pipeline (Kanban)", path: "/pipeline" },
       { label: "Pipeline Analytics", path: "/pipeline?tab=analytics" },
-      { label: "Stage Configuration", path: "/pipeline?tab=stages" },
+      { label: "Stage Configuration", path: "/pipeline?tab=stages", perm: "pipeline:edit" },
     ],
   },
   {
@@ -147,16 +148,26 @@ export const PLANS_ITEM: NavItem = {
   key: "plans", label: "Plans & Billing", path: "/platform/plans", icon: <CreditCard size={I} />, perm: "companies",
 };
 
-/** Whether the user may open a page needing `perm` (admins and old accounts without a list see everything). */
+/** Read the signed-in user from localStorage. */
+export function getStoredUser(): NavUser | null {
+  try {
+    return JSON.parse(localStorage.getItem("user") || "null");
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the user may open a page or perform an action needing `perm`. */
 export function allowed(user: NavUser | null, perm?: string): boolean {
   if (!perm || !user) return true;
   const role = (user.role || "").toLowerCase();
   if (role === "admin" || role === "superadmin" || user.is_superadmin) return true;
   if (perm === "companies") return false;
   const perms = user.permissions || [];
-  if (perms.length === 0) return true;
+  if (perms.length === 0) return role !== "viewer";
   // The old Interview Dashboard and Client Feedback permissions open the Interviews page.
   if (perm === "interviews" && (perms.includes("interview-dashboard") || perms.includes("client-feedback"))) return true;
+  if (perm === "jobs:view" && perms.includes("upload")) return true;
   return perms.includes(perm);
 }
 

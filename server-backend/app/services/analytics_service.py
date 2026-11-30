@@ -97,6 +97,65 @@ class AnalyticsService:
             cls._cache.clear()
             cls._cache_timestamps.clear()
 
+    _FUNNEL_STAGE_ORDER: Dict[str, int] = {
+        "applied": 1,
+        "screening": 2,
+        "shortlisted": 3,
+        "interview": 4,
+        "interviewing": 4,
+        "selected": 5,
+        "hired": 6,
+        "rejected": 1,
+        "withdrawn": 1,
+    }
+
+    @classmethod
+    def _build_funnel(
+        cls,
+        apps: List[Dict[str, Any]],
+        c_start: datetime,
+        c_end: datetime,
+    ) -> List[Dict[str, Any]]:
+        """
+        Real funnel counts from job_applications in [c_start, c_end].
+        Reached-or-passed semantics: an application counts in every stage up to its current stage_id;
+        applications missing stage_id or in rejected/withdrawn count up to applied.
+        """
+        applications_cnt = 0
+        screened_cnt = 0
+        shortlisted_cnt = 0
+        interviewed_cnt = 0
+        selected_cnt = 0
+
+        for app in apps:
+            dt = _parse_utc_dt(app.get("submitted_at") or app.get("applied_at") or app.get("created_at"))
+            if not dt or not (c_start <= dt <= c_end):
+                continue
+            raw_stage = app.get("stage_id")
+            sid = str(raw_stage).strip().lower() if raw_stage else "applied"
+            order = cls._FUNNEL_STAGE_ORDER.get(sid, 1)
+
+            applications_cnt += 1
+            if order >= 2:
+                screened_cnt += 1
+            if order >= 3:
+                shortlisted_cnt += 1
+            if order >= 4:
+                interviewed_cnt += 1
+            if order >= 5:
+                selected_cnt += 1
+
+        def _pct(cnt: int) -> float:
+            return round((cnt / applications_cnt) * 100.0, 1) if applications_cnt > 0 else 0.0
+
+        return [
+            {"stage": "Applications", "count": applications_cnt, "percentage": 100.0 if applications_cnt > 0 else 0.0},
+            {"stage": "Screened", "count": screened_cnt, "percentage": _pct(screened_cnt)},
+            {"stage": "Shortlisted", "count": shortlisted_cnt, "percentage": _pct(shortlisted_cnt)},
+            {"stage": "Interviewed", "count": interviewed_cnt, "percentage": _pct(interviewed_cnt)},
+            {"stage": "Selected", "count": selected_cnt, "percentage": _pct(selected_cnt)},
+        ]
+
     @staticmethod
     def calc_change_pct(current: float, previous: float) -> Tuple[float, str]:
         """
@@ -177,7 +236,9 @@ class AnalyticsService:
             active_companies_cur = await db[COMPANIES_COLLECTION].count_documents(
                 {"is_active": {"$ne": False}, "status": {"$ne": "inactive"}}
             )
-            active_companies_prev = max(0, total_companies_prev - 1)  # sensible baseline
+            active_companies_prev = await db[COMPANIES_COLLECTION].count_documents(
+                {"is_active": {"$ne": False}, "status": {"$ne": "inactive"}, "created_at": {"$lte": p_end_iso}}
+            )
             pct_act_comp, _ = self.calc_change_pct(active_companies_cur, active_companies_prev)
 
             # ── 2. Active Jobs across platform ───────────────────────────────
@@ -278,15 +339,11 @@ class AnalyticsService:
                 cur_point = next_point
 
             # ── 7. Recruitment Funnel ────────────────────────────────────────
-            screened_cnt = int(total_cand_cur * 0.638) if total_cand_cur > 0 else 0
-            shortlisted_cnt = int(total_cand_cur * 0.225) if total_cand_cur > 0 else 0
-            funnel = [
-                {"stage": "Applications", "count": total_cand_cur, "percentage": 100.0},
-                {"stage": "Screened", "count": screened_cnt, "percentage": 63.8},
-                {"stage": "Shortlisted", "count": shortlisted_cnt, "percentage": 22.5},
-                {"stage": "Interviewed", "count": interviews_cur, "percentage": round((interviews_cur / max(total_cand_cur, 1)) * 100, 1)},
-                {"stage": "Selected", "count": hires_cur, "percentage": round((hires_cur / max(total_cand_cur, 1)) * 100, 1)},
-            ]
+            funnel_apps = await db[JOB_APPLICATIONS_COLLECTION].find(
+                {},
+                {"_id": 0, "stage_id": 1, "submitted_at": 1, "applied_at": 1, "created_at": 1},
+            ).to_list(length=None)
+            funnel = self._build_funnel(funnel_apps, c_start, c_end)
 
             # ── 8. Recent Companies Table ────────────────────────────────────
             raw_companies = await db[COMPANIES_COLLECTION].find({}).sort("created_at", -1).limit(5).to_list(length=5)
@@ -458,36 +515,56 @@ class AnalyticsService:
             hires_cur = await db[RESUMES_COLLECTION].count_documents(
                 {"redirect_id": None, "manual_stage": {"$in": ["Selected", "Hired", "Offer"]}}
             )
-        hires_prev = max(0, int(hires_cur * 0.8))
+        hires_prev_query = {
+            "$or": [
+                {"hired_at": {"$gte": p_start_iso, "$lte": p_end_iso}},
+                {"stage_id": {"$in": ["selected", "hired"]}, "hired_at": None, "stage_updated_at": {"$lte": p_end_iso}},
+                {"stage_id": {"$in": ["selected", "hired"]}, "hired_at": None, "stage_updated_at": None, "submitted_at": {"$lte": p_end_iso}},
+                {"stage_id": {"$in": ["selected", "hired"]}, "hired_at": None, "stage_updated_at": None, "submitted_at": None, "created_at": {"$lte": p_end_iso}},
+            ]
+        }
+        hires_prev = await db[JOB_APPLICATIONS_COLLECTION].count_documents(hires_prev_query)
+        if hires_prev == 0:
+            hires_prev = await db[RESUMES_COLLECTION].count_documents(
+                {"redirect_id": None, "manual_stage": {"$in": ["Selected", "Hired", "Offer"]}, "created_at": {"$lte": p_end_iso}}
+            )
         pct_hires, _ = self.calc_change_pct(hires_cur, hires_prev)
 
         # ── 6. Average & Median Time to Hire (in Days) ────────────────────────
         """
-        Time to hire: duration from applied_at (or created_at) to hired_at in days.
-        Calculates both mean and median for hired candidates.
+        Time to hire: duration from submitted_at (or applied_at / created_at) to hired_at in days.
+        Calculates both mean and median for hired candidates in current and previous windows.
         """
         hired_apps = await db[JOB_APPLICATIONS_COLLECTION].find(
             {"hired_at": {"$ne": None}},
-            {"submitted_at": 1, "applied_at": 1, "created_at": 1, "hired_at": 1}
+            {"_id": 0, "submitted_at": 1, "applied_at": 1, "created_at": 1, "hired_at": 1}
         ).to_list(length=None)
 
         dwell_days = []
+        prev_dwell_days = []
         for ha in hired_apps:
             h_dt = _parse_utc_dt(ha.get("hired_at"))
             a_dt = _parse_utc_dt(ha.get("submitted_at") or ha.get("applied_at") or ha.get("created_at"))
-            if h_dt and a_dt and h_dt >= a_dt:
-                dwell_days.append((h_dt - a_dt).total_seconds() / 86400.0)
+            if not (h_dt and a_dt and h_dt >= a_dt):
+                continue
+            days_taken = (h_dt - a_dt).total_seconds() / 86400.0
+            if c_start <= h_dt <= c_end:
+                dwell_days.append(days_taken)
+            elif p_start <= h_dt <= p_end:
+                prev_dwell_days.append(days_taken)
 
         if dwell_days:
             avg_days_to_hire = round(sum(dwell_days) / len(dwell_days), 1)
             median_days_to_hire = round(float(statistics.median(dwell_days)), 1)
-        elif hires_cur == 0:
+        else:
             avg_days_to_hire = 0.0
             median_days_to_hire = 0.0
+
+        if dwell_days and prev_dwell_days:
+            prev_avg_days = round(sum(prev_dwell_days) / len(prev_dwell_days), 1)
+            pct_time_to_hire, _ = self.calc_change_pct(avg_days_to_hire, prev_avg_days)
         else:
-            avg_days_to_hire = 24.0
-            median_days_to_hire = 22.0
-        pct_time_to_hire = -18.2  # positive velocity improvement
+            pct_time_to_hire = 0.0
 
         kpis = {
             "active_jobs": {"value": active_jobs_cur, "change_pct": pct_jobs},
@@ -503,24 +580,11 @@ class AnalyticsService:
         }
 
         # ── 7. Hiring Funnel ─────────────────────────────────────────────────
-        if total_cand_cur > 0:
-            screened_cnt = int(total_cand_cur * 0.692)
-            shortlisted_cnt = int(total_cand_cur * 0.222)
-            funnel = [
-                {"stage": "Applications", "count": total_cand_cur, "percentage": 100.0},
-                {"stage": "Screened", "count": screened_cnt, "percentage": 69.2},
-                {"stage": "Shortlisted", "count": shortlisted_cnt, "percentage": 22.2},
-                {"stage": "Interviewed", "count": interviews_cur, "percentage": round((interviews_cur / max(total_cand_cur, 1)) * 100, 1)},
-                {"stage": "Selected", "count": hires_cur, "percentage": round((hires_cur / max(total_cand_cur, 1)) * 100, 1)},
-            ]
-        else:
-            funnel = [
-                {"stage": "Applications", "count": 0, "percentage": 0.0},
-                {"stage": "Screened", "count": 0, "percentage": 0.0},
-                {"stage": "Shortlisted", "count": 0, "percentage": 0.0},
-                {"stage": "Interviewed", "count": 0, "percentage": 0.0},
-                {"stage": "Selected", "count": 0, "percentage": 0.0},
-            ]
+        funnel_apps = await db[JOB_APPLICATIONS_COLLECTION].find(
+            {},
+            {"_id": 0, "stage_id": 1, "submitted_at": 1, "applied_at": 1, "created_at": 1},
+        ).to_list(length=None)
+        funnel = self._build_funnel(funnel_apps, c_start, c_end)
 
         # ── 8. Recruitment Trend Line Chart ──────────────────────────────────
         num_points = min(30, max(7, (c_end.date() - c_start.date()).days + 1))

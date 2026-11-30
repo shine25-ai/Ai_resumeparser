@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -10,8 +10,16 @@ import {
   Settings,
   LogOut,
   CheckCheck,
+  User,
+  KeyRound,
+  X,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import {
+  apiFetch,
+  BASE_URL,
   getDashboardNotifications,
   fetchInAppNotifications,
   markInAppNotificationRead,
@@ -21,7 +29,7 @@ import type { DashboardNotification } from '../types/dashboard';
 import { clearBrandingCache, useTheme } from '../theme/ThemeProvider';
 import { loginPath } from '../theme/brandingCache';
 import CommandPalette from './shell/CommandPalette';
-import { isPlatformMode, roleLabel } from './shell/navigation';
+import { allowed, getStoredUser, isPlatformMode, roleLabel } from './shell/navigation';
 
 const STORAGE_READ_NOTIFS_KEY = 'dashboard_read_notifs_v1';
 
@@ -75,8 +83,14 @@ export function TopHeader() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [accountModal, setAccountModal] = useState<'profile' | 'password' | null>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+
+  const openAccountModal = (kind: 'profile' | 'password') => {
+    setProfileOpen(false);
+    setAccountModal(kind);
+  };
 
 
   useEffect(() => {
@@ -400,15 +414,35 @@ export function TopHeader() {
 
               <button
                 type="button"
-                onClick={() => {
-                  setProfileOpen(false);
-                  navigate('/settings');
-                }}
+                onClick={() => openAccountModal('profile')}
                 className="w-full px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors"
               >
-                <Settings size={13} className="text-slate-400" />
-                <span>Settings</span>
+                <User size={13} className="text-slate-400" />
+                <span>My profile</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => openAccountModal('password')}
+                className="w-full px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors"
+              >
+                <KeyRound size={13} className="text-slate-400" />
+                <span>Change password</span>
+              </button>
+
+              {allowed(getStoredUser(), 'settings') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    navigate('/settings');
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors"
+                >
+                  <Settings size={13} className="text-slate-400" />
+                  <span>Settings</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -422,6 +456,369 @@ export function TopHeader() {
           )}
         </div>
       </div>
+
+      {accountModal === 'profile' && (
+        <ProfileModal
+          fallbackName={userName}
+          fallbackEmail={userEmail}
+          fallbackRole={userRole}
+          onClose={() => setAccountModal(null)}
+          onSaved={(updatedName) => setUserName(updatedName)}
+        />
+      )}
+      {accountModal === 'password' && (
+        <ChangePasswordModal onClose={() => setAccountModal(null)} />
+      )}
     </header>
+  );
+}
+
+function ProfileModal({
+  fallbackName,
+  fallbackEmail,
+  fallbackRole,
+  onClose,
+  onSaved,
+}: {
+  fallbackName: string;
+  fallbackEmail: string;
+  fallbackRole: string;
+  onClose: () => void;
+  onSaved: (name: string) => void;
+}) {
+  const [fullName, setFullName] = useState(fallbackName);
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState(fallbackEmail);
+  const [role, setRole] = useState(fallbackRole);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch(`${BASE_URL}/users/me`)
+      .then((res) => res.json().then((body) => ({ ok: res.ok, body })))
+      .then(({ ok, body }) => {
+        if (cancelled || !ok) return;
+        const me = (body?.data || body) as {
+          full_name?: string;
+          phone?: string | null;
+          email?: string;
+          role?: string;
+        };
+        if (me.full_name) setFullName(me.full_name);
+        if (me.phone !== undefined) setPhone(me.phone || '');
+        if (me.email) setEmail(me.email);
+        if (me.role) setRole(roleLabel(me.role));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmedName = fullName.trim();
+    if (trimmedName.length < 2) {
+      setError('Full name must be at least 2 characters.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await apiFetch(`${BASE_URL}/users/me`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          full_name: trimmedName,
+          phone: phone.trim() || null,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(body?.detail || body?.message || 'Could not update profile.');
+      }
+      const updated = (body?.data || body) as { full_name?: string; phone?: string | null };
+      const nextName = updated.full_name || trimmedName;
+      try {
+        const stored = JSON.parse(localStorage.getItem('user') || '{}');
+        localStorage.setItem(
+          'user',
+          JSON.stringify({ ...stored, full_name: nextName, phone: updated.phone ?? (phone.trim() || null) }),
+        );
+      } catch {
+        // ignore storage failure
+      }
+      onSaved(nextName);
+      setSuccess('Profile updated.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not update profile.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <div className="flex items-center gap-2">
+            <User className="w-4 h-4 text-indigo-600" />
+            <h3 className="text-sm font-bold text-slate-900">My profile</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          {error && (
+            <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+          {success && (
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{success}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Full name</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              maxLength={100}
+              disabled={loading || saving}
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+              <input
+                type="email"
+                readOnly
+                value={email}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Role</label>
+              <input
+                type="text"
+                readOnly
+                value={role}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+            <input
+              type="text"
+              maxLength={30}
+              disabled={loading || saving}
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+1 555 0100"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Close
+            </button>
+            <button
+              type="submit"
+              disabled={loading || saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Save changes
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function ChangePasswordModal({ onClose }: { onClose: () => void }) {
+  const [oldPassword, setOldPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+
+    if (!oldPassword) {
+      setError('Enter your current password.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('New password and confirmation do not match.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await apiFetch(`${BASE_URL}/auth/change-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          old_password: oldPassword,
+          new_password: newPassword,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(body?.detail || body?.message || 'Could not change password.');
+      }
+      setOldPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setSuccess('Password changed successfully.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not change password.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-indigo-600" />
+            <h3 className="text-sm font-bold text-slate-900">Change password</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          {error && (
+            <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+          {success && (
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{success}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Current password</label>
+            <input
+              type="password"
+              required
+              disabled={saving}
+              value={oldPassword}
+              onChange={(e) => setOldPassword(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">New password</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              disabled={saving}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Confirm new password</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              disabled={saving}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Close
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Update password
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }

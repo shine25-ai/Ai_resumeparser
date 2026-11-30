@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
 import { Link } from "react-router-dom";
-import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Loader2, RefreshCw, Calendar as CalendarIcon } from "lucide-react";
+import { Briefcase, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock, ExternalLink, Loader2, MapPin, RefreshCw, User, Users, Video, X, Calendar as CalendarIcon } from "lucide-react";
+import { Badge, btnPrimary, btnSecondary, statusTone } from "../components/interview/interviewUi";
 import { apiFetch, BASE_URL, getInterviews, rescheduleInterview } from "../utils/Api";
 import type { InterviewItem, RescheduleInterviewPayload } from "../types/interview";
 import { useFeedback } from "../components/ui/Feedback";
 import { ScheduleInterviewForm } from "../components/interview/ScheduleInterviewForm";
-import { KpiGrid, KpiTile, PageHeader, TabGroup, btnPrimary, btnSecondary } from "../components/interview/interviewUi";
+import { KpiGrid, KpiTile, PageHeader, TabGroup } from "../components/interview/interviewUi";
 import { viewerTimeFor, viewerTimeZone } from "../utils/timezones";
 
 /** Adds the date and time this interview shows for the viewer, from its own timezone. */
@@ -88,7 +89,7 @@ export default function InterviewCalendar() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [, setSelected] = useState<InterviewItem | null>(null);
+  const [selected, setSelected] = useState<InterviewItem | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [tab, setTab] = useState<"calendar" | "list" | "panel">("calendar");
   const [showAvailability, setShowAvailability] = useState(false);
@@ -491,6 +492,136 @@ export default function InterviewCalendar() {
 
       {showAvailability && <AvailabilityPanel items={kpiItems} />}
       <TodayInterviewsTable items={kpiItems} today={toIso(new Date())} onOpen={setSelected} onChanged={() => setReloadKey((k) => k + 1)} />
+
+      {selected && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4"
+          onClick={() => setSelected(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-bold text-slate-900 truncate">{selected.candidate_name}</h3>
+                  <Badge tone={statusTone(selected.status)}>{selected.status.replace(/_/g, " ")}</Badge>
+                </div>
+                {selected.candidate_email && (
+                  <p className="text-xs text-slate-500 truncate mt-0.5">{selected.candidate_email}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+                aria-label="Close details"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 space-y-3 text-xs text-slate-700">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex items-start gap-2 rounded-lg bg-slate-50 p-3">
+                  <Briefcase className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Job & Round</div>
+                    <div className="font-semibold text-slate-900 truncate mt-0.5">{selected.job_title || "—"}</div>
+                    <div className="text-slate-600 mt-0.5">
+                      Round {selected.round_number}
+                      {selected.interview_type ? ` · ${selected.interview_type}` : ""}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2 rounded-lg bg-slate-50 p-3">
+                  <Clock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Date & Time</div>
+                    <div className="font-semibold text-slate-900 mt-0.5">
+                      {selected.viewer_date || selected.scheduled_date} · {formatTime(selected.viewer_time || selected.scheduled_time)}
+                    </div>
+                    <div className="text-slate-500 mt-0.5">
+                      {selected.duration_minutes || 60} min{selected.timezone ? ` · ${selected.timezone}` : ""}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2 rounded-lg border border-slate-100 px-3 py-2.5">
+                <Users className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Interviewers</div>
+                  <div className="font-medium text-slate-800 mt-0.5">
+                    {(() => {
+                      const names = Array.from(
+                        new Set(
+                          [
+                            ...(selected.interviewers || []).map((i) => i.interviewer_name),
+                            selected.interviewer_name,
+                          ].filter((n): n is string => Boolean(n && n.trim())),
+                        ),
+                      );
+                      return names.length > 0 ? names.join(", ") : "Unassigned";
+                    })()}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2 rounded-lg border border-slate-100 px-3 py-2.5">
+                {selected.meeting_link ? (
+                  <Video className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                ) : (
+                  <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    {selected.meeting_link ? "Meeting Link" : "Location / Platform"}
+                  </div>
+                  {selected.meeting_link ? (
+                    <a
+                      href={selected.meeting_link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-0.5 inline-flex items-center gap-1 font-medium text-indigo-600 hover:text-indigo-700 break-all"
+                    >
+                      <span>{selected.meeting_link}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  ) : (
+                    <div className="mt-0.5 font-medium text-slate-700">
+                      {selected.interview_location || selected.location || selected.meeting_platform || "Not provided"}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+              {(selected.resume_id || selected.candidate_id) && (
+                <Link
+                  to={`/candidates/${selected.resume_id || selected.candidate_id}`}
+                  onClick={() => setSelected(null)}
+                  className={btnSecondary}
+                >
+                  <User className="w-3.5 h-3.5" />
+                  Open Candidate
+                </Link>
+              )}
+              <Link
+                to={`/interviews/evaluations?interview=${encodeURIComponent(selected.id)}`}
+                onClick={() => setSelected(null)}
+                className={btnPrimary}
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                Evaluate
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

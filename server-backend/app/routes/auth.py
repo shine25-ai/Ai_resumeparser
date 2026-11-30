@@ -13,8 +13,8 @@ from app.repositories.user_repository import UserRepository
 from app.core.tenant import system_scope
 from app.core.rate_limit import hit, hit_ip
 from app.schemas.auth import (
-    LoginRequest, MfaDisableRequest, MfaEnrolConfirmRequest, MfaSetupConfirmRequest, MfaSetupStartRequest,
-    MfaVerifyRequest, RefreshTokenRequest, RegisterRequest,
+    ForgotPasswordRequest, LoginRequest, MfaDisableRequest, MfaEnrolConfirmRequest, MfaSetupConfirmRequest, MfaSetupStartRequest,
+    MfaVerifyRequest, RefreshTokenRequest, RegisterRequest, ResetPasswordRequest,
 )
 from app.schemas.user import ChangePasswordRequest
 from app.services.auth_service import AuthService
@@ -103,6 +103,39 @@ async def change_password(
     controller: AuthController = Depends(get_auth_controller),
 ):
     return await controller.change_password(current_user["id"], payload)
+
+
+@router.post(
+    "/forgot-password",
+    status_code=status.HTTP_200_OK,
+    summary="Request password reset link",
+    description="Send a single-use password reset link if an active user exists for the email.",
+)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    controller: AuthController = Depends(get_auth_controller),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    await hit_ip(db, "forgot_password:ip", request)
+    await hit(db, "forgot_password:email", str(payload.email))
+    return await controller.forgot_password(payload)
+
+
+@router.post(
+    "/reset-password",
+    status_code=status.HTTP_200_OK,
+    summary="Reset password using token",
+    description="Validate reset token and set a new password.",
+)
+async def reset_password(
+    payload: ResetPasswordRequest,
+    request: Request,
+    controller: AuthController = Depends(get_auth_controller),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    await hit_ip(db, "reset_password:ip", request)
+    return await controller.reset_password(payload)
 
 
 class SwitchCompanyRequest(BaseModel):

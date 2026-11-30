@@ -24,6 +24,8 @@ V1 = "/api/v1"
 # No sign-in by design: sign-in steps, the careers site, invitation links, signed file links, public
 # branding, and the integration API (which checks its own API key).
 PUBLIC = {
+    ("POST", "/api/v1/auth/forgot-password"),  # no account yet: always answers the same
+    ("POST", "/api/v1/auth/reset-password"),  # the emailed one-time token is the permission
     ("POST", f"{V1}/auth/login"), ("POST", f"{V1}/auth/refresh"), ("POST", f"{V1}/auth/register"),
     ("POST", f"{V1}/auth/mfa/verify"), ("POST", f"{V1}/auth/mfa/setup/start"), ("POST", f"{V1}/auth/mfa/setup/confirm"),
     ("GET", f"{V1}/files/{{token}}"),

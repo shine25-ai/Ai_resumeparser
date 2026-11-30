@@ -4,6 +4,7 @@ import { CalendarDays, CheckCircle2, Copy, Gauge, Pencil, Plus, Power, Trash2, U
 import { apiFetch, BASE_URL, getInterviews } from "../utils/Api";
 import type { InterviewItem } from "../types/interview";
 import { useFeedback } from "../components/ui/Feedback";
+import { allowed, getStoredUser } from "../components/shell/navigation";
 import { Badge, KpiGrid, KpiTile, PageHeader, SearchBox, TabGroup, btnPrimary, btnSecondary, tableHead, tableShell } from "../components/interview/interviewUi";
 import {
   createPanel, deletePanel, listPanels, updatePanel,
@@ -34,6 +35,11 @@ const initials = (name: string) => name.split(/\s+/).map((p) => p[0]).join("").s
 
 export default function InterviewPanels() {
   const { toast, confirm } = useFeedback();
+  const currentUser = getStoredUser();
+  const canCreatePanel = allowed(currentUser, "interviews:create");
+  const canEditPanel = allowed(currentUser, "interviews:edit");
+  const canDeletePanel = allowed(currentUser, "interviews:delete");
+  const canManagePanels = canCreatePanel || canEditPanel || canDeletePanel;
   const [panels, setPanels] = useState<InterviewPanel[]>([]);
   const [users, setUsers] = useState<DirectoryUser[]>([]);
   const [jobs, setJobs] = useState<JobOption[]>([]);
@@ -43,7 +49,9 @@ export default function InterviewPanels() {
   const [tab, setTab] = useState<Tab>("all");
   const [search, setSearch] = useState("");
   const [showDirectory, setShowDirectory] = useState(false);
-  const [editing, setEditing] = useState<{ id?: string; draft: PanelPayload } | null>({ draft: emptyPanel() });
+  const [editing, setEditing] = useState<{ id?: string; draft: PanelPayload } | null>(() =>
+    allowed(getStoredUser(), "interviews:create") ? { draft: emptyPanel() } : null,
+  );
   const [expertiseInput, setExpertiseInput] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -247,7 +255,9 @@ export default function InterviewPanels() {
           <>
             <button type="button" onClick={() => setShowDirectory((v) => !v)} className={btnSecondary}>Interviewer Directory</button>
             <Link to="/interviews/calendar" className={btnSecondary}>Availability &amp; Calendar</Link>
-            <button type="button" onClick={openNew} className={btnPrimary}><Plus className="h-3.5 w-3.5" /> Create Interview Panel</button>
+            {canCreatePanel && (
+              <button type="button" onClick={openNew} className={btnPrimary}><Plus className="h-3.5 w-3.5" /> Create Interview Panel</button>
+            )}
           </>
         }
       />
@@ -313,12 +323,12 @@ export default function InterviewPanels() {
                 <th className="py-3 px-4 text-left">Interviewers</th>
                 <th className="py-3 px-4 text-left">Used in jobs</th>
                 <th className="py-3 px-4 text-left">Status</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                {canManagePanels && <th className="py-3 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
-              {!loading && shown.length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">No panels match.</td></tr>}
+              {loading && <tr><td colSpan={canManagePanels ? 6 : 5} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
+              {!loading && shown.length === 0 && <tr><td colSpan={canManagePanels ? 6 : 5} className="px-4 py-6 text-center text-slate-500">No panels match.</td></tr>}
               {shown.map((p) => (
                 <tr key={p.id} className="border-t">
                   <td className="py-3 px-4 align-middle text-slate-700">
@@ -348,25 +358,27 @@ export default function InterviewPanels() {
                   <td className="py-3 px-4 align-middle text-slate-700">
                     <Badge tone={p.status === "ACTIVE" ? "emerald" : "slate"}>{p.status === "ACTIVE" ? "Active" : "Inactive"}</Badge>
                   </td>
-                  <td className="py-3 px-4 align-middle text-slate-700">
-                    <div className="flex justify-end gap-2">
-                      <button type="button" title="Edit" onClick={() => openEdit(p)} className="rounded p-1 hover:bg-slate-100"><Pencil className="h-4 w-4" /></button>
-                      <button type="button" title="Duplicate" onClick={() => duplicate(p)} className="rounded p-1 hover:bg-slate-100"><Copy className="h-4 w-4" /></button>
-                      <button type="button" title={p.status === "ACTIVE" ? "Deactivate" : "Activate"} onClick={() => toggleStatus(p)} className="rounded p-1 hover:bg-slate-100"><Power className="h-4 w-4" /></button>
-                      <button type="button" title="Delete" onClick={() => remove(p)} className="rounded p-1 text-rose-600 hover:bg-rose-50"><Trash2 className="h-4 w-4" /></button>
-                    </div>
-                  </td>
+                  {canManagePanels && (
+                    <td className="py-3 px-4 align-middle text-slate-700">
+                      <div className="flex justify-end gap-2">
+                        {canEditPanel && <button type="button" title="Edit" onClick={() => openEdit(p)} className="rounded p-1 hover:bg-slate-100"><Pencil className="h-4 w-4" /></button>}
+                        {canCreatePanel && <button type="button" title="Duplicate" onClick={() => duplicate(p)} className="rounded p-1 hover:bg-slate-100"><Copy className="h-4 w-4" /></button>}
+                        {canEditPanel && <button type="button" title={p.status === "ACTIVE" ? "Deactivate" : "Activate"} onClick={() => toggleStatus(p)} className="rounded p-1 hover:bg-slate-100"><Power className="h-4 w-4" /></button>}
+                        {canDeletePanel && <button type="button" title="Delete" onClick={() => remove(p)} className="rounded p-1 text-rose-600 hover:bg-rose-50"><Trash2 className="h-4 w-4" /></button>}
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        {editing && (
+        {editing && (editing.id ? canEditPanel : canCreatePanel) && (
           <aside className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-800">{editing.id ? "Edit Interview Panel" : "Create Interview Panel"}</h2>
-              <button type="button" onClick={() => setEditing({ draft: emptyPanel() })} className="rounded p-1 hover:bg-slate-100" aria-label="Close"><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setEditing(canCreatePanel ? { draft: emptyPanel() } : null)} className="rounded p-1 hover:bg-slate-100" aria-label="Close"><X className="h-4 w-4" /></button>
             </div>
 
             <label className="block text-xs font-semibold text-slate-600">Panel name *

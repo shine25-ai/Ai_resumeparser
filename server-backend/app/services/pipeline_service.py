@@ -10,6 +10,8 @@ from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional, Set
 import re
 
+from loguru import logger
+
 from app.models.workflow import (
     WorkflowDocument,
     WorkflowStage,
@@ -381,6 +383,22 @@ class PipelineService:
             details=f"from={current_stage_id} to={to_stage_id} reason={reason or ''} job_id={job_id or ''}",
         )
 
+        # Notify the job's recruiter/owner and send stage email if configured
+        cid = current_company_id() or app.get("company_id") or user.get("company_id")
+        await self._notify_and_email_on_stage_move(
+            app=app,
+            application_id=application_id,
+            job_id=job_id,
+            candidate_label=candidate_label,
+            from_stage_name=from_stage_name,
+            to_stage_id=to_stage_id,
+            to_stage_name=to_stage_name,
+            target_stage=target_stage,
+            reason=reason,
+            actor_id=by_id,
+            company_id=cid,
+        )
+
         # Invalidate DashboardService and AnalyticsService cache so dashboard stays completely in sync
         try:
             DashboardService.invalidate_cache()
@@ -394,6 +412,150 @@ class PipelineService:
 
         updated_app = await self.db[JOB_APPLICATIONS_COLLECTION].find_one({"id": application_id})
         return _clean_mongo_doc(updated_app or {**app, **update_fields})
+
+    @staticmethod
+    def _pick_stage_template(templates: List[Dict[str, Any]], stage_kind: str) -> Optional[Dict[str, Any]]:
+        """Find the company mail template matching rejected/selected/hired, if any exists."""
+        keywords_by_kind = {
+            "rejected": ("reject",),
+            "selected": ("select", "offer"),
+            "hired": ("hir", "welcome", "onboard", "offer"),
+        }
+        for kw in keywords_by_kind.get(stage_kind, ()):
+            for tpl in templates:
+                haystack = " ".join(
+                    str(tpl.get(k) or "") for k in ("stage", "kind", "type", "category", "name")
+                ).lower()
+                if kw in haystack:
+                    return tpl
+        return None
+
+    async def _notify_and_email_on_stage_move(
+        self,
+        *,
+        app: Dict[str, Any],
+        application_id: str,
+        job_id: Optional[str],
+        candidate_label: str,
+        from_stage_name: str,
+        to_stage_id: str,
+        to_stage_name: str,
+        target_stage: Dict[str, Any],
+        reason: Optional[str],
+        actor_id: str,
+        company_id: Optional[str],
+    ) -> None:
+        """Create an in-app notification for the job's recruiter/owner and email the candidate for terminal/offer stages."""
+        from app.services.mailer import send_company_email
+        from app.services.notification_service import NotificationService
+
+        job = None
+        if job_id:
+            job = await self.db[JOB_OPENINGS_COLLECTION].find_one(
+                {"$or": [{"id": job_id}, {"opening_id": job_id}]}
+            )
+
+        recruiter_ids: List[str] = []
+        if job:
+            for field in ("created_by", "hiring_manager"):
+                val = job.get(field)
+                if isinstance(val, dict) and val.get("id"):
+                    recruiter_ids.append(str(val["id"]))
+                elif isinstance(val, str) and val.strip():
+                    recruiter_ids.append(val.strip())
+            for field in ("recruiter_id", "owner_id"):
+                val = job.get(field)
+                if isinstance(val, str) and val.strip():
+                    recruiter_ids.append(val.strip())
+        recruiter_ids = list(dict.fromkeys(recruiter_ids))
+
+        job_title = (job.get("title") if job else None) or app.get("opening_title") or ""
+        notif_title = f"Candidate moved to {to_stage_name}"
+        notif_msg = (
+            f"{candidate_label} moved from {from_stage_name} to {to_stage_name}"
+            + (f" for {job_title}" if job_title else "")
+            + "."
+        )
+        notif_link = f"/pipeline?applicationId={application_id}"
+
+        try:
+            notif_svc = NotificationService(self.db)
+            if recruiter_ids:
+                await notif_svc.notify_users(
+                    recruiter_ids,
+                    title=notif_title,
+                    message=notif_msg,
+                    notification_type="pipeline",
+                    link=notif_link,
+                    company_id=company_id,
+                )
+            else:
+                await notif_svc.notify_permission(
+                    "candidates:edit",
+                    title=notif_title,
+                    message=notif_msg,
+                    notification_type="pipeline",
+                    link=notif_link,
+                    company_id=company_id,
+                    exclude_user_ids=[actor_id] if actor_id else None,
+                )
+        except Exception as exc:
+            logger.warning(f"Pipeline stage notification failed for {application_id}: {exc}")
+
+        norm_to = (to_stage_id or "").strip().lower()
+        stage_type = str(target_stage.get("type") or "").strip().lower()
+        stage_kind = None
+        if norm_to == "rejected" or stage_type == "rejected":
+            stage_kind = "rejected"
+        elif norm_to == "selected":
+            stage_kind = "selected"
+        elif norm_to == "hired" or stage_type == "hired":
+            stage_kind = "hired"
+
+        if not stage_kind:
+            return
+
+        candidate_email = (
+            app.get("applicant_email")
+            or (app.get("form", {}).get("personal", {}).get("email") if isinstance(app.get("form"), dict) else None)
+            or app.get("candidate_email")
+        )
+        if not candidate_email or not str(candidate_email).strip():
+            return
+
+        try:
+            templates = await self.db["mail_templates"].find({}).to_list(length=100)
+            tpl = self._pick_stage_template(templates, stage_kind)
+            if not tpl:
+                return
+
+            company_name = app.get("company_name") or (job.get("company_name") if job else None) or ""
+            replacements = {
+                "candidate_name": candidate_label,
+                "job_title": job_title,
+                "company_name": company_name,
+                "stage_name": to_stage_name,
+                "reason": (reason or "").strip(),
+            }
+
+            def _render(text: str) -> str:
+                out = str(text or "")
+                for k, v in replacements.items():
+                    out = out.replace(f"{{{{{k}}}}}", str(v))
+                return out
+
+            subject = _render(tpl.get("subject") or f"Update on your application for {job_title}")
+            body = _render(tpl.get("body") or "")
+            await send_company_email(
+                self.db,
+                to_emails=[str(candidate_email).strip()],
+                subject=subject,
+                html_body=body,
+                company_id=company_id,
+                template_name=str(tpl.get("name") or stage_kind),
+            )
+        except Exception as exc:
+            logger.warning(f"Pipeline stage email failed for {application_id}: {exc}")
 
     async def bulk_move_stage(
         self,

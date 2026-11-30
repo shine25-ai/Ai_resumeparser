@@ -8,17 +8,22 @@ address and footer.
 - `address(msg, ...)`    From (company sender name + the SMTP sender address) and Reply-To.
 """
 
+import asyncio
 import html as html_lib
 import re
+import smtplib
 from contextvars import ContextVar
-from typing import Any, Dict, Optional
+from email.message import EmailMessage
+from types import SimpleNamespace
+from typing import Any, Dict, List, Optional
 
 from loguru import logger
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.config import settings
-from app.core.tenant import current_company_id
+from app.core.tenant import ScopedDatabase, company_scope, current_company_id
 from app.models.company import DEFAULT_COMPANY_ID
+from app.utils.encryption import decrypt_password
 
 # The address callers used to reach the API, set per request (FileLinkMiddleware); emails need absolute logo URLs.
 request_base_url: ContextVar[str] = ContextVar("request_base_url", default="")
@@ -170,3 +175,113 @@ def brandify(html: str, ctx: Dict[str, Any]) -> str:
         footer = html_lib.escape(ctx["footer_text"]).replace("\n", "<br>")
         out = out.replace("</body>", f'<div style="text-align:center;color:#94a3b8;font-size:11px;padding:0 12px 24px;">{footer}</div></body>', 1)
     return out
+
+
+def _deliver_smtp(config: Any, msg: EmailMessage) -> None:
+    """Blocking SMTP send. Run in a worker thread."""
+    raw_pwd = getattr(config, "smtp_password", "") or ""
+    try:
+        password = decrypt_password(raw_pwd) if raw_pwd else ""
+    except Exception:
+        password = raw_pwd
+    if getattr(config, "use_ssl", False):
+        server = smtplib.SMTP_SSL(config.smtp_server, int(config.smtp_port or 465), timeout=30)
+    else:
+        server = smtplib.SMTP(config.smtp_server, int(config.smtp_port or 587), timeout=30)
+        if getattr(config, "use_tls", True):
+            server.starttls()
+    try:
+        if getattr(config, "smtp_username", None):
+            server.login(config.smtp_username, password)
+        server.send_message(msg)
+    finally:
+        server.quit()
+
+
+async def _load_email_config(db: Any, company_id: Optional[str] = None) -> Optional[Any]:
+    cid = company_id or current_company_id()
+    doc = None
+    if db is not None:
+        if isinstance(db, ScopedDatabase) and cid:
+            with company_scope(cid):
+                doc = await db["settings"].find_one({"type": "email_config"})
+        elif isinstance(db, ScopedDatabase):
+            doc = await db["settings"].find_one({"type": "email_config"})
+        else:
+            q: Dict[str, Any] = {"type": "email_config"}
+            if cid:
+                q["company_id"] = cid
+            doc = await db["settings"].find_one(q)
+    if not doc or not str(doc.get("smtp_server") or "").strip():
+        return None
+    smtp_username = str(doc.get("smtp_username") or "")
+    return SimpleNamespace(
+        smtp_server=str(doc.get("smtp_server") or "").strip(),
+        smtp_port=int(doc.get("smtp_port") or 587),
+        smtp_username=smtp_username,
+        smtp_password=str(doc.get("smtp_password") or ""),
+        sender_name=str(doc.get("sender_name") or ""),
+        sender_email=str(doc.get("sender_email") or smtp_username or "noreply@hirelogics.local"),
+        use_tls=bool(doc.get("use_tls", True)),
+        use_ssl=bool(doc.get("use_ssl", False)),
+    )
+
+
+async def send_company_email(
+    db: Any,
+    *,
+    to_emails: List[str],
+    subject: str,
+    html_body: str,
+    text_body: Optional[str] = None,
+    company_id: Optional[str] = None,
+    button: Optional[Dict[str, str]] = None,
+    template_name: str = "notification",
+) -> bool:
+    """
+    Send an email using the company's configured SMTP settings.
+    Skips silently when no SMTP server is configured; logs and returns False on failure.
+    """
+    recipients = [str(e).strip() for e in (to_emails or []) if e and str(e).strip()]
+    if not recipients:
+        return False
+
+    cid = company_id or current_company_id()
+    config = await _load_email_config(db, cid)
+    if not config:
+        return False
+
+    ctx = await email_context(db, cid)
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    address(msg, config, ctx or dict(DEFAULT_CONTEXT))
+    msg["To"] = ", ".join(recipients)
+    plain = text_body if text_body is not None else re.sub(r"<[^>]+>", " ", html_body)
+    msg.set_content(re.sub(r"\s+", " ", plain).strip() or "Please view this email in an HTML-capable client.")
+    msg.add_alternative(branded_html(ctx or dict(DEFAULT_CONTEXT), html_body, button=button), subtype="html")
+
+    sent = False
+    err_msg: Optional[str] = None
+    try:
+        await asyncio.to_thread(_deliver_smtp, config, msg)
+        sent = True
+    except Exception as exc:
+        err_msg = str(exc)
+        logger.warning(f"Company email '{template_name}' to {recipients} failed: {exc}")
+
+    if db is not None and cid:
+        try:
+            from app.services.notification_service import NotificationService
+
+            await NotificationService(db).log_email(
+                to_email=", ".join(recipients),
+                template=template_name,
+                subject=subject,
+                status="sent" if sent else "failed",
+                error=err_msg,
+                company_id=cid,
+            )
+        except Exception:
+            pass
+
+    return sent

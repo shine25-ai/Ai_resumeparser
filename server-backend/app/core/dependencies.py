@@ -128,6 +128,24 @@ def is_superadmin(user: dict) -> bool:
     return str((user or {}).get("role", "")).strip().lower() == "superadmin"
 
 
+def should_scope_interviews_to_self(user: Optional[dict]) -> bool:
+    """
+    Interviewers always see only their own assigned interviews.
+    Hiring managers see only their own unless their role also has interviews:edit.
+    """
+    if not user:
+        return False
+    role = str(user.get("role", "")).strip().lower()
+    if role == "interviewer":
+        return True
+    if role == "hiring_manager":
+        perms = set(user.get("permissions") or [])
+        if "interviews:edit" in perms:
+            return False
+        return True
+    return False
+
+
 async def enter_user_company(user: dict, requested_company_id: Optional[str], db: AsyncIOMotorDatabase) -> dict:
     """
     Limit the request to the user's company. A super admin works in the company chosen with

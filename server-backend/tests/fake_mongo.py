@@ -18,6 +18,20 @@ def _get(doc: Dict[str, Any], path: str) -> Any:
     return cur
 
 
+def _get_values(cur: Any, parts: List[str]) -> List[Any]:
+    if not parts:
+        return [cur]
+    if isinstance(cur, list):
+        out: List[Any] = []
+        for item in cur:
+            out.extend(_get_values(item, parts))
+        return out
+    head, tail = parts[0], parts[1:]
+    if isinstance(cur, dict) and head in cur:
+        return _get_values(cur[head], tail)
+    return []
+
+
 _MISSING = object()
 
 
@@ -63,6 +77,13 @@ def matches(doc: Dict[str, Any], query: Optional[Dict[str, Any]]) -> bool:
                 return False
         elif key == "$and":
             if not all(matches(doc, q) for q in cond):
+                return False
+        elif "." in key:
+            vals = _get_values(doc, key.split("."))
+            if not vals:
+                if not _match_value(_MISSING, cond):
+                    return False
+            elif not any(_match_value(v, cond) for v in vals):
                 return False
         elif not _match_value(_get(doc, key), cond):
             return False

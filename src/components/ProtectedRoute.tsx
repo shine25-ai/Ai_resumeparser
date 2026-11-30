@@ -5,10 +5,12 @@ import { loginPath } from "../theme/brandingCache";
 const ROUTE_PERMISSION_MAP: Record<string, string> = {
   "/": "dashboard",
   "/upload": "upload",
+  "/resume-templates": "upload",
   "/database": "database",
   "/candidates": "evaluation",
   "/evaluation": "evaluation",
   "/jd-match": "jd-match",
+  "/job-openings/new": "jobs:create",
   "/interviews": "interviews",
   "/analytics": "analytics",
   "/settings": "settings",
@@ -28,8 +30,9 @@ export const ProtectedRoute: React.FC = () => {
 
   try {
     const user = JSON.parse(userStr);
-    // If admin or no explicit permissions set, allow all protected routes
-    if (user.role === "admin" || !user.permissions || user.permissions.length === 0) {
+    const role = String(user.role || "").toLowerCase();
+    // Admins, super admins and users without an explicit permission list can open every protected route
+    if (role === "admin" || role === "superadmin" || user.is_superadmin || !user.permissions || user.permissions.length === 0) {
       return <Outlet />;
     }
 

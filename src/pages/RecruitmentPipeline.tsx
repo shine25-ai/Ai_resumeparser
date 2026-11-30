@@ -27,6 +27,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { useFeedback } from "../components/ui/Feedback";
+import { allowed } from "../components/shell/navigation";
 import { fetchJobOpenings, type JobOpening } from "../utils/jobsApi";
 import {
   getKanbanBoardApi,
@@ -79,9 +80,11 @@ export default function RecruitmentPipeline() {
   const isViewer = useMemo(() => {
     const role = (currentUser.role || "").toLowerCase();
     if (role === "admin" || role === "superadmin" || currentUser.is_superadmin) return false;
+    if (role === "viewer") return true;
     const perms = currentUser.permissions || [];
     return perms.includes("pipeline:view") && !perms.includes("pipeline:edit") && !perms.includes("pipeline");
   }, [currentUser]);
+  const canAddCandidate = !isViewer && allowed(currentUser, "upload");
 
   // Filters
   const [jobId, setJobId] = useState<string>(searchParams.get("job_id") || "all");
@@ -445,14 +448,16 @@ export default function RecruitmentPipeline() {
           </div>
 
           {/* Add Candidate Action */}
-          <button
-            type="button"
-            onClick={() => navigate("/upload")}
-            className="flex items-center gap-2 h-10 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm rounded-xl shadow-xs transition-colors shrink-0"
-          >
-            <Plus size={16} />
-            <span>Add Candidate</span>
-          </button>
+          {canAddCandidate && (
+            <button
+              type="button"
+              onClick={() => navigate("/upload")}
+              className="flex items-center gap-2 h-10 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm rounded-xl shadow-xs transition-colors shrink-0"
+            >
+              <Plus size={16} />
+              <span>Add Candidate</span>
+            </button>
+          )}
         </div>
       </div>
 

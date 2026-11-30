@@ -65,3 +65,14 @@ class MfaSetupConfirmRequest(BaseModel):
 class MfaDisableRequest(BaseModel):
     """A current code from the authenticator app, or a backup code."""
     code: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    """Forgot password request payload."""
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    """Reset password request payload."""
+    token: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=6)

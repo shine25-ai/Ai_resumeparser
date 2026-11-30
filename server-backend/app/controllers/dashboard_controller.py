@@ -25,6 +25,7 @@ class DashboardController:
         tz_offset_minutes: int = 0,
         stuck_days: int = 7,
         filters: Optional[Dict[str, Any]] = None,
+        assigned_user_id: Optional[str] = None,
     ) -> DashboardMetricsResponse:
         try:
             metrics_dict = await self.service.get_dashboard_metrics(
@@ -32,6 +33,7 @@ class DashboardController:
                 tz_offset_minutes=tz_offset_minutes,
                 stuck_days=stuck_days,
                 filters=filters,
+                assigned_user_id=assigned_user_id,
             )
             return DashboardMetricsResponse(**metrics_dict)
         except Exception as e:
@@ -92,10 +94,10 @@ class DashboardController:
             ) from e
 
     async def get_upcoming_interviews(
-        self, filters: Optional[Dict[str, Any]] = None
+        self, filters: Optional[Dict[str, Any]] = None, assigned_user_id: Optional[str] = None
     ) -> DashboardUpcomingInterviewsResponse:
         try:
-            interviews = await self.service.get_upcoming_interviews(filters=filters)
+            interviews = await self.service.get_upcoming_interviews(filters=filters, assigned_user_id=assigned_user_id)
             return DashboardUpcomingInterviewsResponse(upcomingInterviews=interviews)
         except Exception as e:
             logger.error(f"Error fetching upcoming interviews: {str(e)}")

@@ -14,7 +14,7 @@ from app.schemas.dashboard import (
 )
 from app.services.dashboard_service import DashboardService
 from app.controllers.dashboard_controller import DashboardController
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, should_scope_interviews_to_self
 
 
 _DASHBOARD_ACCESS = require_access("dashboard", {})
@@ -78,11 +78,13 @@ async def get_dashboard_metrics(
     controller: DashboardController = Depends(get_dashboard_controller),
     current_user: Any = Depends(get_current_user),
 ):
+    assigned_user_id = str(current_user.get("id") or "") if should_scope_interviews_to_self(current_user) else None
     data = await controller.get_dashboard_metrics(
         window=window,
         tz_offset_minutes=filters["tz_offset_minutes"],
         stuck_days=stuck_days,
         filters=filters,
+        assigned_user_id=assigned_user_id or None,
     )
     return ApiResponse(success=True, message="Dashboard metrics retrieved", data=data)
 
@@ -131,7 +133,8 @@ async def get_upcoming_interviews(
     controller: DashboardController = Depends(get_dashboard_controller),
     current_user: Any = Depends(get_current_user),
 ):
-    data = await controller.get_upcoming_interviews(filters=filters)
+    assigned_user_id = str(current_user.get("id") or "") if should_scope_interviews_to_self(current_user) else None
+    data = await controller.get_upcoming_interviews(filters=filters, assigned_user_id=assigned_user_id or None)
     return ApiResponse(success=True, message="Upcoming interviews retrieved", data=data)
 
 

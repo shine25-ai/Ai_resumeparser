@@ -4,7 +4,13 @@ Auth controller handling HTTP request processing for registration, login, logout
 
 from fastapi import status
 from fastapi.responses import JSONResponse
-from app.schemas.auth import LoginRequest, RefreshTokenRequest, RegisterRequest
+from app.schemas.auth import (
+    ForgotPasswordRequest,
+    LoginRequest,
+    RefreshTokenRequest,
+    RegisterRequest,
+    ResetPasswordRequest,
+)
 from app.schemas.user import ChangePasswordRequest
 from app.services.auth_service import AuthService
 from app.utils.response import success_response
@@ -66,5 +72,23 @@ class AuthController:
         return success_response(
             data={},
             message="Password updated successfully.",
+            status_code=status.HTTP_200_OK,
+        )
+
+    async def forgot_password(self, payload: ForgotPasswordRequest) -> JSONResponse:
+        """Request password reset email without exposing whether the account exists."""
+        await self.auth_service.forgot_password(str(payload.email))
+        return success_response(
+            data={},
+            message="If an active account exists for that email, a password reset link has been sent.",
+            status_code=status.HTTP_200_OK,
+        )
+
+    async def reset_password(self, payload: ResetPasswordRequest) -> JSONResponse:
+        """Reset password using a valid single-use reset token."""
+        await self.auth_service.reset_password(payload.token, payload.new_password)
+        return success_response(
+            data={},
+            message="Password reset successfully.",
             status_code=status.HTTP_200_OK,
         )

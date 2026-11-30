@@ -63,6 +63,10 @@ INDEXES: List[Tuple[str, List[Tuple[str, int]], dict]] = [
     # Rate-limit counters (app.core.rate_limit): one per key, removed by MongoDB when the window is over
     ("rate_limits", [("id", ASC)], {"unique": True}),
     ("rate_limits", [("expires_at", ASC)], {"expireAfterSeconds": 0}),
+    # Background job run history & password reset tokens
+    ("job_runs", [("job_name", ASC), ("started_at", DESC)], {}),
+    ("password_resets", [("token_hash", ASC)], {}),
+    ("password_resets", [("user_id", ASC)], {}),
 ]
 
 
