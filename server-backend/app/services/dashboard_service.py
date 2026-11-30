@@ -1281,15 +1281,20 @@ class DashboardService:
     # --------------------------------------------------------------------------
     # 4. Upcoming Interviews Endpoint (Filter-Aware)
     # --------------------------------------------------------------------------
-    async def get_upcoming_interviews(self, filters: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    async def get_upcoming_interviews(
+        self, filters: Optional[Dict[str, Any]] = None, assigned_user_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         norm_f = filters or self._normalize_filters()
         sig = self._filter_sig(norm_f)
+        uid = (assigned_user_id or "").strip()
         return await self._swr_fetch(
-            f"upcoming_interviews:{sig}",
-            lambda: self._compute_upcoming_interviews(norm_f),
+            f"upcoming_interviews:{sig}:u={uid}",
+            lambda: self._compute_upcoming_interviews(norm_f, assigned_user_id=uid or None),
         )
 
-    async def _compute_upcoming_interviews(self, filters: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    async def _compute_upcoming_interviews(
+        self, filters: Optional[Dict[str, Any]] = None, assigned_user_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         db = get_database()
         interviews_coll = db[INTERVIEWS_COLLECTION]
         norm_f = filters or self._normalize_filters()
@@ -1300,10 +1305,18 @@ class DashboardService:
         local_today_str = datetime.now(timezone.utc).astimezone(user_tz).date().isoformat()
 
         fetch_limit = 50 if has_filters else 15
-        upcoming_db = await interviews_coll.find({
+        query: Dict[str, Any] = {
             "scheduled_date": {"$gt": local_today_str},
-            "status": InterviewStatus.SCHEDULED.value
-        }).sort([("scheduled_date", 1), ("scheduled_time", 1)]).limit(fetch_limit).to_list(length=fetch_limit)
+            "status": InterviewStatus.SCHEDULED.value,
+        }
+        if assigned_user_id:
+            query["$or"] = [
+                {"interviewer_id": assigned_user_id},
+                {"evaluator_user_id": assigned_user_id},
+                {"interviewers.interviewer_id": assigned_user_id},
+                {"interviewers.evaluator_user_id": assigned_user_id},
+            ]
+        upcoming_db = await interviews_coll.find(query).sort([("scheduled_date", 1), ("scheduled_time", 1)]).limit(fetch_limit).to_list(length=fetch_limit)
 
         if has_filters:
             ctx = await self._resolve_filter_context(norm_f)
@@ -1520,12 +1533,13 @@ class DashboardService:
         tz_offset_minutes: int = 0,
         stuck_days: int = 7,
         filters: Optional[Dict[str, Any]] = None,
+        assigned_user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         norm_f = filters or self._normalize_filters(tz_offset_minutes=tz_offset_minutes)
         stats_task = self.get_stats(window=window, tz_offset_minutes=tz_offset_minutes, stuck_days=stuck_days, filters=norm_f)
         pipeline_task = self.get_pipeline(stuck_days=stuck_days, filters=norm_f)
         activities_task = self.get_recent_activities(filters=norm_f)
-        interviews_task = self.get_upcoming_interviews(filters=norm_f)
+        interviews_task = self.get_upcoming_interviews(filters=norm_f, assigned_user_id=assigned_user_id)
         distributions_task = self.get_distributions(filters=norm_f)
 
         stats_payload, pipeline, activities, upcoming, distributions = await asyncio.gather(

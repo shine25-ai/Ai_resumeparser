@@ -236,9 +236,13 @@ class JobOpeningService:
         )
         created = await self.company_repo.create(doc.to_dict())
         created_admin = None
+        eval_db = db if db is not None else getattr(self.company_repo, "db", None)
         with company_scope(created["id"]):
             if db is not None:
                 await bootstrap_default_skills(db, created["id"])
+            if eval_db is not None:
+                from app.services.evaluation_service import ensure_default_evaluation_form
+                await ensure_default_evaluation_form(eval_db, created["id"])
             if admin:
                 created_admin = await UserService(users).create_user(
                     UserCreate(full_name=admin["full_name"], email=admin["email"], password=admin["password"], role="admin"),

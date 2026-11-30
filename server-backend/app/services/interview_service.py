@@ -46,6 +46,46 @@ from app.services.mailer import address, brandify, email_context
 from app.services.interview_invites import KIND_CANCEL, KIND_INVITE, KIND_RESCHEDULE, InterviewInviteService
 
 
+def _sanitize_interview_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Repair panel entries lacking interviewer_name (name -> evaluator_name -> interviewer_email) or drop them."""
+    sanitized = dict(doc)
+    raw_panel = doc.get("interviewers")
+    if isinstance(raw_panel, list):
+        cleaned: List[Dict[str, Any]] = []
+        for entry in raw_panel:
+            if not isinstance(entry, dict):
+                continue
+            item = dict(entry)
+            iname = item.get("interviewer_name")
+            if not (isinstance(iname, str) and iname.strip()):
+                fallback = next(
+                    (
+                        str(val).strip()
+                        for val in (item.get("name"), item.get("evaluator_name"), item.get("interviewer_email"))
+                        if val is not None and str(val).strip()
+                    ),
+                    "",
+                )
+                if not fallback:
+                    continue
+                item["interviewer_name"] = fallback
+            cleaned.append(item)
+        sanitized["interviewers"] = cleaned
+    return sanitized
+
+
+def _build_interview_responses(docs: List[Dict[str, Any]]) -> List[InterviewResponse]:
+    """Validate interview rows defensively so one bad record logs a warning and is skipped."""
+    items: List[InterviewResponse] = []
+    for doc in docs:
+        try:
+            items.append(InterviewResponse.model_validate(_sanitize_interview_doc(doc)))
+        except Exception as exc:
+            row_id = doc.get("id") or doc.get("_id") or "<unknown>"
+            logger.warning(f"Skipping invalid interview record '{row_id}': {exc}")
+    return items
+
+
 def build_summary_csv(headers: List[str], rows: List[List[Any]]) -> bytes:
     """Build the interview summary CSV attachment."""
 
@@ -397,6 +437,7 @@ class InterviewService:
         self,
         candidate_id: Optional[str] = None,
         interviewer_id: Optional[str] = None,
+        assigned_user_id: Optional[str] = None,
         client_id: Optional[str] = None,
         status: Optional[Any] = None,
         interview_type: Optional[Any] = None,
@@ -424,6 +465,7 @@ class InterviewService:
         interviews = await self.interview_repo.filter_interviews(
             candidate_id=candidate_id,
             interviewer_id=interviewer_id,
+            assigned_user_id=assigned_user_id,
             client_id=client_id,
             status=status,
             interview_type=interview_type,
@@ -444,6 +486,7 @@ class InterviewService:
         total = await self.interview_repo.count_interviews(
             candidate_id=candidate_id,
             interviewer_id=interviewer_id,
+            assigned_user_id=assigned_user_id,
             client_id=client_id,
             status=status,
             interview_type=interview_type,
@@ -459,7 +502,7 @@ class InterviewService:
             verdict=verdict,
             stage=stage,
         )
-        items = [InterviewResponse.model_validate(i) for i in interviews]
+        items = _build_interview_responses(interviews)
         total_pages = math.ceil(total / limit) if limit > 0 else 1
 
         return InterviewListResponse(
@@ -688,9 +731,23 @@ class InterviewService:
         logger.info(f"Deleted interview document ID '{interview_id}'")
         return deleted
 
-    async def get_candidate_history(self, candidate_id: str) -> CandidateFullHistoryResponse:
+    async def get_candidate_history(
+        self, candidate_id: str, assigned_user_id: Optional[str] = None
+    ) -> CandidateFullHistoryResponse:
         """Retrieve complete candidate profile and all interview rounds sorted by round number."""
         raw_interviews = await self.interview_repo.get_by_candidate_id(candidate_id, skip=0, limit=200)
+        if assigned_user_id:
+            uid = assigned_user_id.strip()
+            raw_interviews = [
+                doc for doc in raw_interviews
+                if str(doc.get("interviewer_id") or "") == uid
+                or str(doc.get("evaluator_user_id") or "") == uid
+                or any(
+                    str(p.get("interviewer_id") or "") == uid or str(p.get("evaluator_user_id") or "") == uid
+                    for p in (doc.get("interviewers") or [])
+                    if isinstance(p, dict)
+                )
+            ]
         if not raw_interviews:
             raise NotFoundError(f"No interview records found for candidate ID '{candidate_id}'.")
 
@@ -732,7 +789,7 @@ class InterviewService:
                 if fb not in merged_feedback_files:
                     merged_feedback_files.append(fb)
 
-        rounds = [InterviewResponse.model_validate(doc) for doc in sorted_docs]
+        rounds = _build_interview_responses(sorted_docs)
 
         return CandidateFullHistoryResponse(
             candidate_id=candidate_id,

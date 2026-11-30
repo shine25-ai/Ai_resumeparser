@@ -2,13 +2,15 @@
 Authentication service handling user registration, login authentication, token refresh, and password updates.
 """
 
+import hashlib
+import html
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from loguru import logger
 from app.core.config import settings
-from app.core.exceptions import AuthenticationError, AuthorizationError, AppException, NotFoundError
+from app.core.exceptions import AuthenticationError, AuthorizationError, AppException, BadRequestError, NotFoundError
 from app.core.tenant import company_scope, system_scope
 from app.models.company import DEFAULT_COMPANY_ID, email_domain
 from app.core.security import (
@@ -22,8 +24,20 @@ from app.models.user import UserDocument
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
 from app.schemas.user import ChangePasswordRequest, UserResponse
-from app.utils.constants import COMPANIES_COLLECTION, ERROR_INVALID_CREDENTIALS, ERROR_USER_EXISTS, USERS_COLLECTION
-from app.utils.helpers import utc_now
+from app.utils.constants import (
+    COMPANIES_COLLECTION,
+    ERROR_INVALID_CREDENTIALS,
+    ERROR_USER_EXISTS,
+    PASSWORD_RESETS_COLLECTION,
+    USERS_COLLECTION,
+)
+from app.utils.helpers import generate_uuid, utc_now
+
+PASSWORD_RESET_TTL_MINUTES = 30
+
+
+def _hash_reset_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 class AuthService:
@@ -246,4 +260,98 @@ class AuthService:
         with system_scope():
             await self.user_repo.update_password(user_id, hashed_pwd, utc_now().isoformat())
         logger.info(f"Password changed successfully for user_id '{user_id}'")
+        return True
+
+    async def forgot_password(self, email: str) -> None:
+        """
+        Create a single-use password reset token (SHA-256 hashed, 30-min expiry) for an active user
+        and email the reset link via their company's SMTP settings. Never leaks whether the email exists.
+        """
+        from app.services.mailer import send_company_email
+
+        norm_email = (email or "").strip().lower()
+        if not norm_email:
+            return
+        user = await self.user_repo.get_by_email(norm_email)
+        if not user or not user.get("is_active", True) or user.get("is_deleted"):
+            return
+
+        token = secrets.token_urlsafe(32)
+        token_hash = _hash_reset_token(token)
+        now = utc_now()
+        company_id = user.get("company_id") or DEFAULT_COMPANY_ID
+        reset_doc = {
+            "id": generate_uuid(),
+            "user_id": user["id"],
+            "email": user["email"],
+            "company_id": company_id,
+            "token_hash": token_hash,
+            "used": False,
+            "used_at": None,
+            "created_at": now.isoformat(),
+            "expires_at": (now + timedelta(minutes=PASSWORD_RESET_TTL_MINUTES)).isoformat(),
+        }
+        with system_scope():
+            await self.user_repo.db[PASSWORD_RESETS_COLLECTION].insert_one(reset_doc)
+
+        base_url = (getattr(settings, "FRONTEND_URL", "http://localhost:5173") or "http://localhost:5173").rstrip("/")
+        reset_link = f"{base_url}/reset-password?token={token}"
+        try:
+            await send_company_email(
+                self.user_repo.db,
+                to_emails=[user["email"]],
+                subject="Reset your password",
+                html_body=(
+                    f"<p>Hello {html.escape(user.get('full_name') or '')},</p>"
+                    "<p>We received a request to reset your password. Use the button below to choose a new password.</p>"
+                    f"<p>This link is single-use and expires in {PASSWORD_RESET_TTL_MINUTES} minutes. "
+                    "If you did not request a password reset, you can safely ignore this email.</p>"
+                ),
+                text_body=(
+                    f"Reset your password using this link (expires in {PASSWORD_RESET_TTL_MINUTES} minutes):\n"
+                    f"{reset_link}\n"
+                ),
+                company_id=company_id,
+                button={"label": "Reset Password", "url": reset_link},
+                template_name="password_reset",
+            )
+        except Exception as exc:
+            logger.warning(f"Password reset email failed for user '{user['id']}': {exc}")
+
+    async def reset_password(self, token: str, new_password: str) -> bool:
+        """Validate single-use reset token (hash, expiry, unused) and update user password."""
+        clean_token = (token or "").strip()
+        if not clean_token:
+            raise BadRequestError("Invalid or expired password reset link.")
+
+        token_hash = _hash_reset_token(clean_token)
+        with system_scope():
+            col = self.user_repo.db[PASSWORD_RESETS_COLLECTION]
+            record = await col.find_one({"token_hash": token_hash})
+            if not record:
+                raise BadRequestError("Invalid or expired password reset link.")
+            if record.get("used"):
+                raise BadRequestError("This password reset link has already been used.")
+            try:
+                expires_dt = datetime.fromisoformat(str(record.get("expires_at") or "").replace("Z", "+00:00"))
+                if expires_dt.tzinfo is None:
+                    expires_dt = expires_dt.replace(tzinfo=timezone.utc)
+            except Exception:
+                raise BadRequestError("Invalid or expired password reset link.")
+            if utc_now() > expires_dt:
+                raise BadRequestError("This password reset link has expired.")
+
+            user = await self.user_repo.get_by_id(record["user_id"])
+            if not user or user.get("is_deleted") or not user.get("is_active", True):
+                raise BadRequestError("Invalid or expired password reset link.")
+
+            now_iso = utc_now().isoformat()
+            res = await col.update_one(
+                {"id": record["id"], "used": {"$ne": True}},
+                {"$set": {"used": True, "used_at": now_iso}},
+            )
+            if getattr(res, "modified_count", 0) != 1:
+                raise BadRequestError("This password reset link has already been used.")
+            await self.user_repo.update_password(user["id"], hash_password(new_password), now_iso)
+        logger.info(f"Password reset successfully for user_id '{user['id']}'")
         return True

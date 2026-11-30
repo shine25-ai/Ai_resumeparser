@@ -77,6 +77,7 @@ class InterviewController:
         self,
         candidate_id: Optional[str] = None,
         interviewer_id: Optional[str] = None,
+        assigned_user_id: Optional[str] = None,
         client_id: Optional[str] = None,
         status: Optional[Any] = None,
         interview_type: Optional[Any] = None,
@@ -99,6 +100,7 @@ class InterviewController:
         res = await self.interview_service.filter_interviews(
             candidate_id=candidate_id,
             interviewer_id=interviewer_id,
+            assigned_user_id=assigned_user_id,
             client_id=client_id,
             status=status,
             interview_type=interview_type,
@@ -201,9 +203,11 @@ class InterviewController:
             message="Interview deleted successfully.",
         )
 
-    async def get_candidate_history(self, candidate_id: str) -> JSONResponse:
+    async def get_candidate_history(
+        self, candidate_id: str, assigned_user_id: Optional[str] = None
+    ) -> JSONResponse:
         """Retrieve complete candidate profile and all interview rounds history."""
-        res = await self.interview_service.get_candidate_history(candidate_id)
+        res = await self.interview_service.get_candidate_history(candidate_id, assigned_user_id=assigned_user_id)
         return success_response(
             data=res.model_dump(),
             message="Candidate complete interview history retrieved successfully.",

@@ -122,6 +122,17 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Interview reminders are disabled (INTERVIEW_REMINDERS_ENABLED=false).")
 
+    # Daily candidate data retention purge across companies.
+    retention_task = None
+    if settings.RETENTION_PURGE_ENABLED:
+        try:
+            from app.services.retention_service import start_retention_purge_loop
+            retention_task = start_retention_purge_loop(db)
+        except Exception as e:
+            logger.warning(f"Could not start retention purge loop: {e}")
+    else:
+        logger.info("Retention purge is disabled (RETENTION_PURGE_ENABLED=false).")
+
     logger.info("Application startup completed successfully.")
 
     yield
@@ -129,5 +140,7 @@ async def lifespan(app: FastAPI):
     logger.info("Initiating FastAPI Application Shutdown Lifespan...")
     if reminder_task is not None:
         reminder_task.cancel()
+    if retention_task is not None:
+        retention_task.cancel()
     await db_manager.close_database_connection()
     logger.info("Application shutdown complete.")

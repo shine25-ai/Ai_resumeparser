@@ -16,10 +16,43 @@ import time
 from typing import Any, Dict, List, Optional
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.core.config import settings
-from app.utils.helpers import utc_now
+from app.core.tenant import system_scope
+from app.utils.constants import JOB_RUNS_COLLECTION
+from app.utils.helpers import generate_uuid, utc_now
 
 START_TIME = time.time()
 APP_VERSION = "1.0.0"
+
+_JOB_SPECS = (
+    ("data_retention_nightly", "Candidate Data Retention Cleaner", "Daily at 02:00 UTC"),
+    ("interview_reminders", "Interview Reminders (24h & 1h)", "Every 15 minutes"),
+    ("monthly_usage_meter_reset", "Monthly SaaS Usage Meter Reset", "1st of month at 00:00 UTC"),
+    ("audit_log_rotation", "System Audit Log Rotation", "Weekly on Sunday at 04:00 UTC"),
+)
+
+
+async def record_job_run(
+    db: Any,
+    job_name: str,
+    started_at: str,
+    finished_at: str,
+    status: str,
+    counts: Optional[Dict[str, Any]] = None,
+    error: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Record a background job execution in the platform `job_runs` collection."""
+    doc: Dict[str, Any] = {
+        "id": generate_uuid(),
+        "job_name": job_name,
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "status": status,
+        "counts": counts or {},
+        "error": error,
+    }
+    with system_scope():
+        await db[JOB_RUNS_COLLECTION].insert_one(dict(doc))
+    return doc
 
 
 class HealthService:
@@ -87,45 +120,35 @@ class HealthService:
         except Exception:
             pass
 
-        # 5. Background Jobs list
-        background_jobs: List[Dict[str, Any]] = [
-            {
-                "name": "data_retention_nightly",
-                "label": "Candidate Data Retention Cleaner",
-                "schedule": "Daily at 02:00 UTC",
-                "status": "idle",
-                "last_run": now,
-                "last_status": "success",
-                "failure_count": 0,
-            },
-            {
-                "name": "interview_reminders",
-                "label": "Interview Reminders (24h & 1h)",
-                "schedule": "Every 15 minutes",
-                "status": "idle",
-                "last_run": now,
-                "last_status": "success",
-                "failure_count": 0,
-            },
-            {
-                "name": "monthly_usage_meter_reset",
-                "label": "Monthly SaaS Usage Meter Reset",
-                "schedule": "1st of month at 00:00 UTC",
-                "status": "idle",
-                "last_run": now,
-                "last_status": "success",
-                "failure_count": 0,
-            },
-            {
-                "name": "audit_log_rotation",
-                "label": "System Audit Log Rotation",
-                "schedule": "Weekly on Sunday at 04:00 UTC",
-                "status": "idle",
-                "last_run": now,
-                "last_status": "success",
-                "failure_count": 0,
-            },
-        ]
+        # 5. Background Jobs list (real last run from job_runs, or "never run")
+        background_jobs: List[Dict[str, Any]] = []
+        with system_scope():
+            runs_col = self.db[JOB_RUNS_COLLECTION]
+            for name, label, schedule in _JOB_SPECS:
+                latest = await runs_col.find_one({"job_name": name}, sort=[("started_at", -1)])
+                failure_count = await runs_col.count_documents({"job_name": name, "status": "failed"})
+                if latest:
+                    background_jobs.append({
+                        "name": name,
+                        "label": label,
+                        "schedule": schedule,
+                        "status": "running" if not latest.get("finished_at") else "idle",
+                        "last_run": latest.get("finished_at") or latest.get("started_at"),
+                        "last_status": latest.get("status") or "unknown",
+                        "failure_count": failure_count,
+                        "counts": latest.get("counts"),
+                    })
+                else:
+                    background_jobs.append({
+                        "name": name,
+                        "label": label,
+                        "schedule": schedule,
+                        "status": "never run",
+                        "last_run": None,
+                        "last_status": "never run",
+                        "failure_count": 0,
+                        "counts": None,
+                    })
 
         overall_status = "healthy" if db_status == "connected" else "degraded"
 

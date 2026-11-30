@@ -25,6 +25,9 @@ RATE_LIMITS_COLLECTION = "rate_limits"
 RULES: Dict[str, Tuple[int, int]] = {
     "login:email": (10, 15 * 60),         # wrong passwords for one account
     "login:ip": (50, 15 * 60),            # one address trying many accounts
+    "forgot_password:email": (10, 15 * 60),
+    "forgot_password:ip": (50, 15 * 60),
+    "reset_password:ip": (20, 15 * 60),
     "register:ip": (10, 60 * 60),
     "applicant_code:ip": (20, 60 * 60),   # verification emails from one address
     "applicant_confirm:ip": (60, 60 * 60),

@@ -12,14 +12,17 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 from app.core.exceptions import AuthorizationError, BadRequestError, ConflictError, NotFoundError
+from app.core.tenant import current_company_id
 from app.models.evaluation import (
     EVALUATION_DRAFT,
     EVALUATION_SUBMITTED,
     RECOMMENDATIONS,
+    EvaluationCriterion,
     EvaluationFormDocument,
     InterviewEvaluationDocument,
     InterviewPanelDocument,
 )
+from app.utils.constants import EVALUATION_FORMS_COLLECTION
 from app.utils.evaluation_scoring import panel_summary, score_evaluation, validate_ratings
 from app.utils.helpers import generate_uuid, utc_now
 from app.utils.interview_scheduling import build_ics, find_conflicts, to_utc_range
@@ -27,6 +30,46 @@ from app.utils.interview_scheduling import build_ics, find_conflicts, to_utc_ran
 DEFAULT_TIMEZONE = "Asia/Kolkata"
 CANCELLED = "CANCELLED"
 ADMIN_ROLES = {"admin", "superadmin"}
+
+DEFAULT_EVALUATION_CRITERIA: List[Dict[str, Any]] = [
+    {"id": "code_technical", "label": "Code & Technical Skills", "weight": 30},
+    {"id": "system_design", "label": "System Design & Architecture", "weight": 20},
+    {"id": "problem_solving", "label": "Problem Solving & Analytical Thinking", "weight": 15},
+    {"id": "communication", "label": "Communication & Collaboration", "weight": 10},
+    {"id": "ownership", "label": "Ownership & Attitude", "weight": 10},
+    {"id": "culture_fit", "label": "Cultural Fit & Role Alignment", "weight": 10},
+    {"id": "overall", "label": "Overall Recommendation", "weight": 5},
+]
+
+
+def default_evaluation_form_doc(created_by: Optional[str] = None) -> Dict[str, Any]:
+    """Build the default 7-competency evaluation form (weights sum to 100)."""
+    return EvaluationFormDocument(
+        name="Company default",
+        job_id=None,
+        round_number=None,
+        scale_max=5,
+        criteria=[EvaluationCriterion(**c) for c in DEFAULT_EVALUATION_CRITERIA],
+        created_by=created_by,
+    ).to_dict()
+
+
+async def ensure_default_evaluation_form(
+    db: Any,
+    company_id: Optional[str] = None,
+    created_by: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Idempotently create the company's default 7-competency evaluation form if it has none."""
+    cid = company_id or current_company_id()
+    col = db[EVALUATION_FORMS_COLLECTION]
+    query: Dict[str, Any] = {"company_id": cid} if cid and not current_company_id() else {}
+    if await col.count_documents(query) > 0:
+        return None
+    doc = default_evaluation_form_doc(created_by=created_by)
+    if cid:
+        doc["company_id"] = cid
+    await col.insert_one(doc)
+    return doc
 
 
 def assigned_interviewer_ids(interview: Dict[str, Any]) -> Set[str]:
@@ -164,7 +207,12 @@ class EvaluationService:
         return doc.to_dict()
 
     async def list_forms(self) -> List[Dict[str, Any]]:
-        return await self.forms.find_many(sort=[("created_at", -1)], limit=500)
+        forms = await self.forms.find_many(sort=[("created_at", -1)], limit=500)
+        if not forms:
+            doc = default_evaluation_form_doc()
+            await self.forms.create(doc)
+            return [doc]
+        return forms
 
     async def resolve_form(self, interview: Dict[str, Any]) -> Dict[str, Any]:
         """Job + round form, then the job's form, then the company default."""

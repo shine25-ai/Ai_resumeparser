@@ -8,7 +8,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.controllers.interview_controller import InterviewController
 from app.core.database import get_database
-from app.core.dependencies import require_access, get_current_active_user
+from app.core.dependencies import require_access, get_current_active_user, should_scope_interviews_to_self
 from app.repositories.interview_repository import InterviewRepository
 from app.schemas.interview import (
     InterviewAiPrepRequest,
@@ -202,7 +202,9 @@ async def get_candidate_history(
     current_user: dict = Depends(get_current_active_user),
     controller: InterviewController = Depends(get_interview_controller),
 ):
-    return await controller.get_candidate_history(candidate_id)
+    own_id = current_user.get("id") or current_user.get("email") or current_user.get("full_name")
+    assigned_user_id = str(own_id) if should_scope_interviews_to_self(current_user) and own_id else None
+    return await controller.get_candidate_history(candidate_id, assigned_user_id=assigned_user_id)
 
 
 @router.get(
@@ -234,18 +236,22 @@ async def list_interviews(
     current_user: dict = Depends(get_current_active_user),
     controller: InterviewController = Depends(get_interview_controller),
 ):
-    # Client and interviewer accounts only ever see their own interviews,
+    # Client, interviewer, and unscoped hiring_manager accounts only ever see their own interviews,
     # whatever client_id / interviewer_id the request asks for.
     user_role = str(current_user.get("role", "")).lower()
     own_id = current_user.get("id") or current_user.get("email") or current_user.get("full_name")
+    assigned_user_id: Optional[str] = None
     if user_role in ["client", "client_guest"]:
         client_id, interviewer_id = own_id, None
     elif user_role in ["external_interviewer", "candidate_interviewer"]:
         interviewer_id, client_id = own_id, None
+    elif should_scope_interviews_to_self(current_user):
+        assigned_user_id = str(own_id) if own_id else None
 
     return await controller.list_interviews(
         candidate_id=candidate_id,
         interviewer_id=interviewer_id,
+        assigned_user_id=assigned_user_id,
         client_id=client_id,
         status=status_val,
         interview_type=interview_type,

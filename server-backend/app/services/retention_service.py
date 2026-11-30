@@ -14,9 +14,12 @@ Supports:
 3. Staff candidate deletion request flow (on-demand erasure).
 """
 
+import asyncio
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+
+from loguru import logger
 
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.core.tenant import company_scope, current_company_id, system_scope
@@ -256,3 +259,74 @@ class RetentionService:
             "deleted": purged,
             "message": f"Candidate '{cand_name}' and all associated documents have been permanently erased.",
         }
+
+
+DEFAULT_RETENTION_INTERVAL_SECONDS = 86400  # once per day
+
+
+async def run_retention_purge_pass(db: Any) -> Dict[str, Any]:
+    """Run retention purge across all companies with an active retention policy and record the run in `job_runs`."""
+    from app.services.health_service import record_job_run
+
+    started_at = utc_now().isoformat()
+    counts: Dict[str, int] = {
+        "companies_checked": 0,
+        "eligible_count": 0,
+        "candidates": 0,
+        "resumes": 0,
+        "files": 0,
+    }
+    svc = RetentionService(db)
+    actor = {"id": "system", "full_name": "Retention Scheduler"}
+    try:
+        with system_scope():
+            companies = await db[COMPANIES_COLLECTION].find(
+                {}, {"_id": 0, "id": 1, "tenant_settings": 1}
+            ).to_list(length=None)
+        for company in companies:
+            cid = company.get("id")
+            if not cid:
+                continue
+            counts["companies_checked"] += 1
+            months = int((company.get("tenant_settings") or {}).get("data_retention_months") or 0)
+            if months <= 0:
+                continue
+            res = await svc.run_retention_job(company_id=cid, dry_run=False, actor=actor)
+            counts["eligible_count"] += int(res.get("eligible_count") or 0)
+            deleted = res.get("deleted") or {}
+            counts["candidates"] += int(deleted.get("candidates") or 0)
+            counts["resumes"] += int(deleted.get("resumes") or 0)
+            counts["files"] += int(deleted.get("files") or 0)
+
+        finished_at = utc_now().isoformat()
+        await record_job_run(db, "data_retention_nightly", started_at, finished_at, "success", counts=counts)
+        return {"status": "success", "started_at": started_at, "finished_at": finished_at, "counts": counts}
+    except Exception as exc:
+        finished_at = utc_now().isoformat()
+        logger.warning(f"Retention purge pass failed: {exc}")
+        try:
+            await record_job_run(
+                db, "data_retention_nightly", started_at, finished_at, "failed", counts=counts, error=str(exc)
+            )
+        except Exception:
+            pass
+        return {"status": "failed", "started_at": started_at, "finished_at": finished_at, "counts": counts, "error": str(exc)}
+
+
+def start_retention_purge_loop(db: Any, interval_seconds: int = DEFAULT_RETENTION_INTERVAL_SECONDS) -> asyncio.Task:
+    """Start the daily retention purge asyncio loop. Call from lifespan startup; cancel on shutdown."""
+
+    async def _loop() -> None:
+        while True:
+            try:
+                res = await run_retention_purge_pass(db)
+                deleted_cands = (res.get("counts") or {}).get("candidates", 0)
+                if deleted_cands:
+                    logger.info(f"Retention purge pass completed: {deleted_cands} candidate(s) removed")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(f"Retention purge loop error: {exc}")
+            await asyncio.sleep(interval_seconds)
+
+    return asyncio.create_task(_loop())

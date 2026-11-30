@@ -175,9 +175,12 @@ async def run_evaluation_due_pass(db: AsyncIOMotorDatabase, now: Optional[dateti
 
 def start_reminder_loop(db: AsyncIOMotorDatabase, interval_seconds: int = DEFAULT_INTERVAL_SECONDS) -> asyncio.Task:
     """Start the background loop. Call from the lifespan startup; cancel the returned task on shutdown."""
+    from app.services.health_service import record_job_run
+    from app.utils.helpers import utc_now
 
     async def _loop() -> None:
         while True:
+            started_at = utc_now().isoformat()
             try:
                 counts = await run_reminder_pass(db)
                 if counts["sent"] or counts["failed"]:
@@ -185,10 +188,24 @@ def start_reminder_loop(db: AsyncIOMotorDatabase, interval_seconds: int = DEFAUL
                 due = await run_evaluation_due_pass(db)
                 if due:
                     logger.info(f"Evaluation due notices: {due} sent")
+                await record_job_run(
+                    db,
+                    "interview_reminders",
+                    started_at,
+                    utc_now().isoformat(),
+                    "success",
+                    counts={"sent": counts["sent"], "failed": counts["failed"], "evaluation_due": due},
+                )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # keep the loop alive through transient database errors
                 logger.warning(f"Interview reminder pass failed: {exc}")
+                try:
+                    await record_job_run(
+                        db, "interview_reminders", started_at, utc_now().isoformat(), "failed", error=str(exc)
+                    )
+                except Exception:
+                    pass
             await asyncio.sleep(interval_seconds)
 
     return asyncio.create_task(_loop())

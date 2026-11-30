@@ -8,11 +8,18 @@ from typing import Any, Dict, List, Optional
 from app.core.database import get_database
 from app.core.tenant import company_scope, system_scope
 from app.models.company import DEFAULT_COMPANY_ID
-from app.utils.constants import RESUMES_COLLECTION, INTERVIEWS_COLLECTION, RESUME_LOGS_COLLECTION
+from app.models.workflow import default_workflow_stages
+from app.utils.constants import (
+    INTERVIEWS_COLLECTION,
+    JOB_APPLICATIONS_COLLECTION,
+    RESUME_LOGS_COLLECTION,
+    RESUMES_COLLECTION,
+)
 from app.utils.hiring_stage import STAGES, stage_of
 from app.services.dashboard_service import DashboardService
 
 VALID_STAGES = set(STAGES)
+_STAGE_LABELS = {s.id: s.name for s in default_workflow_stages()}
 
 DEFAULT_ONBOARDING_ITEMS = [
     {"id": "offer_signed", "label": "Signed offer letter received", "completed": False},
@@ -714,12 +721,14 @@ class AtsOperationsService:
                 "id": 1,
                 "resume_id": 1,
                 "candidate_id": 1,
+                "candidate_ref": 1,
                 "candidate_name": 1,
                 "job_title": 1,
                 "company_name": 1,
                 "manual_stage": 1,
                 "upload_date": 1,
                 "updated_at": 1,
+                "parsed_data.full_name": 1,
                 "parsed_data.name": 1,
                 "parsed_data.current_role": 1,
             },
@@ -733,14 +742,40 @@ class AtsOperationsService:
             {"_id": 0, "scheduled_date": 1, "scheduled_time": 1, "status": 1, "recommendation": 1, "job_title": 1, "created_at": 1},
         ).to_list(length=20)
 
-        stage = r.get("manual_stage")
-        if stage not in VALID_STAGES:
-            if invs:
-                active = [i for i in invs if str(i.get("status") or "").upper() != "CANCELLED"] or invs
-                latest = max(active, key=lambda i: (str(i.get("scheduled_date") or ""), str(i.get("created_at") or "")))
-                stage = stage_of(latest.get("recommendation"), latest.get("status"))
-            else:
-                stage = "Screening"
+        resume_ids = [x for x in dict.fromkeys([str(r.get("id") or ""), str(r.get("resume_id") or "")]) if x]
+        cand_ids = [x for x in dict.fromkeys([str(r.get("candidate_ref") or ""), str(r.get("candidate_id") or "")]) if x]
+        app_or: List[Dict[str, Any]] = []
+        if resume_ids:
+            app_or.append({"resume_id": {"$in": resume_ids}})
+        if cand_ids:
+            app_or.append({"candidate_id": {"$in": cand_ids}})
+
+        apps: List[Dict[str, Any]] = []
+        if app_or:
+            apps = await db[JOB_APPLICATIONS_COLLECTION].find(
+                {"$or": app_or} if len(app_or) > 1 else app_or[0],
+                {"_id": 0, "stage_id": 1, "stage_name": 1, "stage": 1, "opening_title": 1, "submitted_at": 1, "applied_at": 1, "created_at": 1},
+            ).to_list(length=50)
+
+        newest_app = (
+            max(apps, key=lambda a: str(a.get("submitted_at") or a.get("applied_at") or a.get("created_at") or ""))
+            if apps
+            else None
+        )
+        if newest_app is not None:
+            stage = str(newest_app.get("stage_name") or "").strip()
+            if not stage:
+                sid = str(newest_app.get("stage_id") or "applied").strip().lower()
+                stage = _STAGE_LABELS.get(sid) or sid.replace("_", " ").title()
+        else:
+            stage = r.get("manual_stage")
+            if stage not in VALID_STAGES:
+                if invs:
+                    active = [i for i in invs if str(i.get("status") or "").upper() != "CANCELLED"] or invs
+                    latest = max(active, key=lambda i: (str(i.get("scheduled_date") or ""), str(i.get("created_at") or "")))
+                    stage = stage_of(latest.get("recommendation"), latest.get("status"))
+                else:
+                    stage = "Screening"
 
         today_str = datetime.now(timezone.utc).date().isoformat()
         upcoming = [
@@ -751,15 +786,22 @@ class AtsOperationsService:
         next_inv = upcoming[0] if upcoming else None
 
         pd = r.get("parsed_data") or {}
-        full_name = str(pd.get("name") or r.get("candidate_name") or "Candidate").strip()
-        first_name = full_name.split()[0] if full_name else "Candidate"
+        raw_name = next(
+            (
+                str(val).strip()
+                for val in (pd.get("full_name"), pd.get("name"), r.get("candidate_name"))
+                if val and str(val).strip()
+            ),
+            "Candidate",
+        )
+        first_name = raw_name.split()[0] if raw_name else "Candidate"
 
         return {
             "candidate_first_name": first_name,
-            "role": str(r.get("job_title") or (next_inv.get("job_title") if next_inv else None) or pd.get("current_role") or "Open Role"),
+            "role": str(r.get("job_title") or (newest_app.get("opening_title") if newest_app else None) or (next_inv.get("job_title") if next_inv else None) or pd.get("current_role") or "Open Role"),
             "company": str(r.get("company_name") or "Hiring Team"),
             "current_stage": stage,
-            "applied_at": str(r.get("upload_date") or ""),
+            "applied_at": str(r.get("upload_date") or (newest_app.get("submitted_at") if newest_app else "") or ""),
             "last_updated": str(r.get("updated_at") or r.get("upload_date") or ""),
             "next_interview": (
                 {

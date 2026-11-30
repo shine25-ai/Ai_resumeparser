@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     DATABASE_NAME: str = "ai_resume_parser_db"
     # Interview reminder emails (24h and 1h). Turn off on a copy of real data to avoid emailing real people.
     INTERVIEW_REMINDERS_ENABLED: bool = True
+    # Daily candidate data retention purge loop.
+    RETENTION_PURGE_ENABLED: bool = True
+    # Frontend base URL used in password reset and email links.
+    FRONTEND_URL: str = "http://localhost:5173"
 
     SECRET_KEY: str = "super-secret-key-change-in-production-ai-resume-parser-2026"
     ALGORITHM: str = "HS256"
