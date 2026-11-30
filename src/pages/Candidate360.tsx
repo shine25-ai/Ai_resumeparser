@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   AlertCircle,
   ArrowLeft,
@@ -14,6 +14,7 @@ import {
   GraduationCap,
   History,
   Layers,
+  Loader2,
   Mail,
   MapPin,
   MessageSquare,
@@ -22,6 +23,7 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  ShieldCheck,
   Sparkles,
   Tag,
   Trash2,
@@ -29,8 +31,10 @@ import {
   X,
 } from "lucide-react";
 
+import { apiFetch, BASE_URL } from "../utils/Api";
 import { useFeedback } from "../components/ui/Feedback";
 import { ConfidenceBadge } from "./Applications";
+import { setApplicationReview } from "../utils/applicationsApi";
 import JobMatchBadge from "../components/JobMatchBadge";
 import {
   addCandidateNote,
@@ -41,6 +45,12 @@ import {
   updateCandidateTags,
   type Candidate360Data,
 } from "../utils/candidatesApi";
+import {
+  editCandidateSkill,
+  fetchCandidateSkills,
+  recalculateCandidateSkills,
+  type CandidateSkill,
+} from "../utils/skillIntelligenceApi";
 
 const TABS = [
   { id: "overview", label: "Overview", icon: <User size={16} /> },
@@ -61,11 +71,49 @@ const getInitials = (name?: string) => {
 
 export default function Candidate360() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const { toast, confirm } = useFeedback();
 
   const [candidate, setCandidate] = useState<Candidate360Data | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("overview");
+
+  // Skills Intelligence state
+  const [skillsList, setSkillsList] = useState<CandidateSkill[]>([]);
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [recalculatingSkills, setRecalculatingSkills] = useState(false);
+  const [editingSkillName, setEditingSkillName] = useState<string | null>(null);
+  const [skillDraft, setSkillDraft] = useState<{
+    proficiency: number;
+    skill_class: "primary" | "secondary";
+    verified: boolean;
+  }>({ proficiency: 3, skill_class: "primary", verified: true });
+  const [savingSkill, setSavingSkill] = useState(false);
+
+  // Application review & GDPR erase state
+  const [reviewingApp, setReviewingApp] = useState(false);
+  const [eraseModalOpen, setEraseModalOpen] = useState(false);
+  const [eraseReason, setEraseReason] = useState("");
+  const [erasing, setErasing] = useState(false);
+
+  const currentUser = (() => {
+    try {
+      return JSON.parse(localStorage.getItem("user") || "{}") as {
+        role?: string;
+        is_superadmin?: boolean;
+        permissions?: string[];
+      };
+    } catch {
+      return {};
+    }
+  })();
+  const isAdmin =
+    ["admin", "superadmin"].includes((currentUser.role || "").toLowerCase()) ||
+    !!currentUser.is_superadmin;
+  const userPerms = currentUser.permissions || [];
+  const canEditSkills = isAdmin || userPerms.includes("skills:edit");
+  const canEraseCandidate = isAdmin || userPerms.includes("candidates:delete");
+  const canReviewApp = isAdmin || userPerms.includes("candidates:edit");
 
   // Modals & form state
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -91,6 +139,18 @@ export default function Candidate360() {
   // Selected document for preview
   const [selectedDocIndex, setSelectedDocIndex] = useState(0);
 
+  const loadSkills = useCallback(async (candidateId: string) => {
+    setSkillsLoading(true);
+    try {
+      const list = await fetchCandidateSkills(candidateId);
+      setSkillsList(Array.isArray(list) ? list : []);
+    } catch {
+      setSkillsList([]);
+    } finally {
+      setSkillsLoading(false);
+    }
+  }, []);
+
   // Load candidate 360 data
   const loadCandidate = useCallback(async () => {
     if (!id) return;
@@ -98,6 +158,7 @@ export default function Candidate360() {
       setLoading(true);
       const data = await fetchCandidate360(id);
       setCandidate(data);
+      loadSkills(data.id);
       setEditForm({
         full_name: data.full_name || "",
         email: data.email || "",
@@ -108,12 +169,12 @@ export default function Candidate360() {
         linkedin: data.linkedin || "",
         portfolio: data.portfolio || "",
       });
-    } catch (err: any) {
-      toast(err.message || "Failed to load candidate profile", "error");
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to load candidate profile", "error");
     } finally {
       setLoading(false);
     }
-  }, [id, toast]);
+  }, [id, loadSkills, toast]);
 
   useEffect(() => {
     loadCandidate();
@@ -221,8 +282,86 @@ export default function Candidate360() {
       await reprocessCandidateResume(id);
       toast("Resume sent for AI reprocessing.", "success");
       loadCandidate();
-    } catch (err: any) {
-      toast(err.message || "Reprocessing failed", "error");
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Reprocessing failed", "error");
+    }
+  };
+
+  const handleRecalculateSkills = async () => {
+    if (!candidate) return;
+    setRecalculatingSkills(true);
+    try {
+      const updated = await recalculateCandidateSkills(candidate.id);
+      setSkillsList(Array.isArray(updated) ? updated : []);
+      toast("Skills recalculated.", "success");
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to recalculate skills", "error");
+    } finally {
+      setRecalculatingSkills(false);
+    }
+  };
+
+  const handleSaveSkill = async (skillName: string) => {
+    if (!candidate) return;
+    setSavingSkill(true);
+    try {
+      const updated = await editCandidateSkill(candidate.id, skillName, {
+        proficiency: skillDraft.proficiency,
+        skill_class: skillDraft.skill_class,
+        verified: skillDraft.verified,
+      });
+      setSkillsList((prev) =>
+        prev.map((s) => (s.skill_name === updated.skill_name ? updated : s)),
+      );
+      setEditingSkillName(null);
+      toast(`Updated ${skillName}.`, "success");
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to update skill", "error");
+    } finally {
+      setSavingSkill(false);
+    }
+  };
+
+  const handleReviewApplication = async (applicationId: string) => {
+    setReviewingApp(true);
+    try {
+      await setApplicationReview(applicationId, "reviewed");
+      toast("Application marked as reviewed.", "success");
+      await loadCandidate();
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to mark application reviewed", "error");
+    } finally {
+      setReviewingApp(false);
+    }
+  };
+
+  const handleEraseCandidate = async () => {
+    if (!candidate) return;
+    if (eraseReason.trim().length < 3) {
+      toast("Please enter a reason (at least 3 characters).", "error");
+      return;
+    }
+    setErasing(true);
+    try {
+      const res = await apiFetch(
+        `${BASE_URL}/operations/candidates/${encodeURIComponent(candidate.id)}/delete-request`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: eraseReason.trim() }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.detail || data?.message || "Failed to erase candidate data");
+      }
+      toast(data?.message || "Candidate data permanently erased.", "success");
+      setEraseModalOpen(false);
+      navigate("/database");
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to erase candidate data", "error");
+    } finally {
+      setErasing(false);
     }
   };
 
@@ -257,7 +396,62 @@ export default function Candidate360() {
   const primaryDoc = candidate.documents?.[selectedDocIndex] || candidate.documents?.[0];
   const parsed = primaryDoc?.parsed_data || {};
   const confidence = primaryDoc?.confidence;
-  const activeApp = candidate.applications?.[0];
+  const activeApp = candidate.applications?.[0] as
+    | (Candidate360Data["applications"][number] & { review_status?: string })
+    | undefined;
+
+  const renderConfidenceBadge = (fieldKey: string, hasExtractedValue: boolean) => {
+    const fieldsMap = confidence?.fields as Record<string, unknown> | undefined;
+    const fieldVal = fieldsMap?.[fieldKey];
+    const toneFor = (lvl: string) =>
+      lvl === "high"
+        ? "bg-emerald-50 text-emerald-700"
+        : lvl === "medium"
+          ? "bg-amber-50 text-amber-700"
+          : "bg-rose-50 text-rose-700";
+
+    if (typeof fieldVal === "number") {
+      const lvl = fieldVal >= 0.8 ? "high" : fieldVal >= 0.5 ? "medium" : "low";
+      return (
+        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${toneFor(lvl)}`}>
+          {Math.round(fieldVal * 100)}%
+        </span>
+      );
+    }
+    if (typeof fieldVal === "string" && fieldVal.trim()) {
+      const lvl = fieldVal.trim().toLowerCase();
+      return (
+        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold capitalize ${toneFor(lvl)}`}>
+          {fieldVal}
+        </span>
+      );
+    }
+    if (fieldVal === true) {
+      if (confidence?.level) {
+        return (
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold capitalize ${toneFor(confidence.level)}`}>
+            {confidence.level}
+          </span>
+        );
+      }
+      return (
+        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
+          Detected
+        </span>
+      );
+    }
+    if (fieldVal === false) {
+      return <span className="text-slate-400">—</span>;
+    }
+    if (confidence?.level && hasExtractedValue) {
+      return (
+        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold capitalize ${toneFor(confidence.level)}`}>
+          {confidence.level}
+        </span>
+      );
+    }
+    return <span className="text-slate-400">—</span>;
+  };
 
   return (
     <div className="space-y-6 pb-24">
@@ -386,6 +580,19 @@ export default function Candidate360() {
               <Sparkles size={14} />
               <span>Reprocess AI</span>
             </button>
+
+            {canEraseCandidate && (
+              <button
+                onClick={() => {
+                  setEraseReason("");
+                  setEraseModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 shadow-sm hover:bg-rose-100"
+              >
+                <Trash2 size={14} />
+                <span>Erase candidate data</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -476,27 +683,175 @@ export default function Candidate360() {
             </div>
           </div>
 
-          {/* Skills Breakdown */}
+          {/* Skills Breakdown (Skill Intelligence) */}
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <Brain size={18} className="text-indigo-600" />
-              <span>Skills &amp; Technical Capabilities</span>
-            </h3>
-
-            <div className="flex flex-wrap gap-2">
-              {candidate.skills && candidate.skills.length > 0 ? (
-                candidate.skills.map((s, idx) => (
-                  <span
-                    key={idx}
-                    className="rounded-lg border border-indigo-100 bg-indigo-50/60 px-3 py-1 text-xs font-semibold text-indigo-800"
-                  >
-                    {s}
-                  </span>
-                ))
-              ) : (
-                <p className="text-xs text-slate-400">No skills identified yet.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Brain size={18} className="text-indigo-600" />
+                <span>Skills &amp; Technical Capabilities</span>
+              </h3>
+              {canEditSkills && (
+                <button
+                  type="button"
+                  onClick={handleRecalculateSkills}
+                  disabled={recalculatingSkills}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                >
+                  {recalculatingSkills ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+                  <span>Recalculate</span>
+                </button>
               )}
             </div>
+
+            {skillsLoading ? (
+              <p className="text-xs text-slate-500 flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin" /> Loading skill matrix...
+              </p>
+            ) : skillsList.length > 0 ? (
+              <div className="divide-y divide-slate-100">
+                {skillsList.map((sk) => {
+                  const isEditing = editingSkillName === sk.skill_name;
+                  return (
+                    <div key={sk.id || sk.skill_name} className="py-3 first:pt-0 last:pb-0 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">{sk.skill_name}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ${
+                              sk.skill_class === "primary"
+                                ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                : "bg-slate-100 text-slate-700 border border-slate-200"
+                            }`}
+                          >
+                            {sk.skill_class}
+                          </span>
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                            {sk.proficiency}/5
+                          </span>
+                          {(sk.sources || []).map((src) => (
+                            <span
+                              key={src}
+                              className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700 capitalize"
+                            >
+                              {src}
+                            </span>
+                          ))}
+                          {sk.verified && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              <ShieldCheck size={11} /> Verified
+                            </span>
+                          )}
+                        </div>
+
+                        {canEditSkills && !isEditing && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSkillName(sk.skill_name);
+                              setSkillDraft({
+                                proficiency: sk.proficiency,
+                                skill_class: sk.skill_class === "primary" ? "primary" : "secondary",
+                                verified: sk.verified,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Edit3 size={12} /> Edit
+                          </button>
+                        )}
+                      </div>
+
+                      {sk.explanation && !isEditing && (
+                        <p className="text-[11px] text-slate-500">{sk.explanation}</p>
+                      )}
+
+                      {isEditing && (
+                        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 p-3 text-xs">
+                          <label className="flex items-center gap-1.5 font-semibold text-slate-700">
+                            Class:
+                            <select
+                              value={skillDraft.skill_class}
+                              onChange={(e) =>
+                                setSkillDraft((d) => ({
+                                  ...d,
+                                  skill_class: e.target.value as "primary" | "secondary",
+                                }))
+                              }
+                              className="rounded border border-slate-300 bg-white px-2 py-1"
+                            >
+                              <option value="primary">Primary</option>
+                              <option value="secondary">Secondary</option>
+                            </select>
+                          </label>
+
+                          <label className="flex items-center gap-1.5 font-semibold text-slate-700">
+                            Proficiency:
+                            <input
+                              type="number"
+                              min={1}
+                              max={5}
+                              step={0.5}
+                              value={skillDraft.proficiency}
+                              onChange={(e) =>
+                                setSkillDraft((d) => ({
+                                  ...d,
+                                  proficiency: Math.min(5, Math.max(1, Number(e.target.value) || 1)),
+                                }))
+                              }
+                              className="w-16 rounded border border-slate-300 bg-white px-2 py-1"
+                            />
+                          </label>
+
+                          <label className="flex items-center gap-1.5 font-semibold text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={skillDraft.verified}
+                              onChange={(e) =>
+                                setSkillDraft((d) => ({ ...d, verified: e.target.checked }))
+                              }
+                            />
+                            Verified
+                          </label>
+
+                          <div className="ml-auto flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingSkillName(null)}
+                              className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-600"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingSkill}
+                              onClick={() => handleSaveSkill(sk.skill_name)}
+                              className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                            >
+                              {savingSkill ? "Saving..." : "Save"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {candidate.skills && candidate.skills.length > 0 ? (
+                  candidate.skills.map((s, idx) => (
+                    <span
+                      key={idx}
+                      className="rounded-lg border border-indigo-100 bg-indigo-50/60 px-3 py-1 text-xs font-semibold text-indigo-800"
+                    >
+                      {s}
+                    </span>
+                  ))
+                ) : (
+                  <p className="text-xs text-slate-400">No skills identified yet.</p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Experience Timeline */}
@@ -631,7 +986,7 @@ export default function Candidate360() {
                 Field-by-field verification comparing the AI extracted values against final candidate profile data.
               </p>
             </div>
-            {confidence && <ConfidenceBadge c={confidence} />}
+            {confidence?.score != null && <ConfidenceBadge c={confidence} />}
           </div>
 
           <div className="overflow-x-auto">
@@ -649,7 +1004,7 @@ export default function Candidate360() {
                   <td className="px-4 py-3.5 font-semibold text-slate-800">Full Name</td>
                   <td className="px-4 py-3.5 text-slate-600">{parsed.full_name || "—"}</td>
                   <td className="px-4 py-3.5 text-center">
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700 font-semibold">High</span>
+                    {renderConfidenceBadge("full_name", Boolean(parsed.full_name))}
                   </td>
                   <td className="px-4 py-3.5 font-bold text-slate-900">{candidate.full_name}</td>
                 </tr>
@@ -658,7 +1013,7 @@ export default function Candidate360() {
                   <td className="px-4 py-3.5 font-semibold text-slate-800">Email Address</td>
                   <td className="px-4 py-3.5 text-slate-600">{parsed.email || "—"}</td>
                   <td className="px-4 py-3.5 text-center">
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700 font-semibold">High</span>
+                    {renderConfidenceBadge("email", Boolean(parsed.email))}
                   </td>
                   <td className="px-4 py-3.5 font-bold text-slate-900">{candidate.email}</td>
                 </tr>
@@ -667,7 +1022,7 @@ export default function Candidate360() {
                   <td className="px-4 py-3.5 font-semibold text-slate-800">Mobile Phone</td>
                   <td className="px-4 py-3.5 text-slate-600">{parsed.phone || "—"}</td>
                   <td className="px-4 py-3.5 text-center">
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700 font-semibold">High</span>
+                    {renderConfidenceBadge("phone", Boolean(parsed.phone))}
                   </td>
                   <td className="px-4 py-3.5 font-bold text-slate-900">{candidate.phone || "—"}</td>
                 </tr>
@@ -676,7 +1031,7 @@ export default function Candidate360() {
                   <td className="px-4 py-3.5 font-semibold text-slate-800">Current Location</td>
                   <td className="px-4 py-3.5 text-slate-600">{parsed.location || "—"}</td>
                   <td className="px-4 py-3.5 text-center">
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700 font-semibold">High</span>
+                    {renderConfidenceBadge("location", Boolean(parsed.location))}
                   </td>
                   <td className="px-4 py-3.5 font-bold text-slate-900">{candidate.location || "—"}</td>
                 </tr>
@@ -685,7 +1040,7 @@ export default function Candidate360() {
                   <td className="px-4 py-3.5 font-semibold text-slate-800">Experience (Years)</td>
                   <td className="px-4 py-3.5 text-slate-600">{parsed.total_experience_years ?? "—"}</td>
                   <td className="px-4 py-3.5 text-center">
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700 font-semibold">High</span>
+                    {renderConfidenceBadge("experience", parsed.total_experience_years != null)}
                   </td>
                   <td className="px-4 py-3.5 font-bold text-slate-900">{candidate.total_experience_years ?? "—"}</td>
                 </tr>
@@ -694,7 +1049,7 @@ export default function Candidate360() {
                   <td className="px-4 py-3.5 font-semibold text-slate-800">Key Skills</td>
                   <td className="px-4 py-3.5 text-slate-600">{((parsed.primary_skills || []) as string[]).join(", ") || "—"}</td>
                   <td className="px-4 py-3.5 text-center">
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700 font-semibold">High</span>
+                    {renderConfidenceBadge("skills", Boolean((parsed.primary_skills || []).length))}
                   </td>
                   <td className="px-4 py-3.5 font-bold text-slate-900">{(candidate.skills || []).join(", ") || "—"}</td>
                 </tr>
@@ -710,13 +1065,23 @@ export default function Candidate360() {
               <RotateCcw size={14} />
               <span>Read Resume Again</span>
             </button>
-            <button
-              onClick={() => toast("Profile verified and marked approved.", "success")}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700"
-            >
-              <CheckCircle2 size={14} />
-              <span>Approve Profile</span>
-            </button>
+            {activeApp && canReviewApp && (
+              activeApp.review_status === "reviewed" ? (
+                <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-2 text-xs font-semibold text-emerald-700">
+                  <CheckCircle2 size={14} />
+                  <span>Application Reviewed</span>
+                </span>
+              ) : (
+                <button
+                  onClick={() => handleReviewApplication(activeApp.id)}
+                  disabled={reviewingApp}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <CheckCircle2 size={14} />
+                  <span>{reviewingApp ? "Saving..." : "Mark Application Reviewed"}</span>
+                </button>
+              )
+            )}
           </div>
         </div>
       )}
@@ -985,6 +1350,47 @@ export default function Candidate360() {
                 className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
               >
                 Add Tag
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── GDPR Erase Candidate Modal ── */}
+      {eraseModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4">
+            <h3 className="text-base font-bold text-rose-700">Erase candidate data?</h3>
+            <p className="text-xs text-slate-600">
+              This will permanently delete <strong>{candidate.full_name}</strong> along with all resumes, documents, skills, applications, and stored files. This action cannot be undone.
+            </p>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Reason *</label>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={eraseReason}
+                onChange={(e) => setEraseReason(e.target.value)}
+                placeholder="e.g. Candidate right-to-be-forgotten request"
+                className="w-full rounded-lg border border-slate-300 p-2.5 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setEraseModalOpen(false)}
+                className="rounded-lg border px-3.5 py-2 text-xs font-semibold text-slate-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={erasing || eraseReason.trim().length < 3}
+                onClick={handleEraseCandidate}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                <Trash2 size={13} />
+                <span>{erasing ? "Erasing..." : "Confirm Erase"}</span>
               </button>
             </div>
           </div>

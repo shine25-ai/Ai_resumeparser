@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Download,
   Calendar,
@@ -35,6 +35,9 @@ import {
   type FunnelStageItem,
 } from "../utils/analyticsApi";
 import { fetchJobOpenings, type JobOpening } from "../utils/jobsApi";
+import { getUsers } from "../utils/Api";
+import { fetchMasters } from "../utils/adminApi";
+import CustomReportsPanel, { type RecruiterOption } from "../components/CustomReportsPanel";
 
 const SUB_TABS = [
   { id: "dashboard", label: "Recruitment Dashboard" },
@@ -93,7 +96,11 @@ export default function AnalyticsReports() {
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
   const [days, setDays] = useState<number>(90);
   const [selectedJobId, setSelectedJobId] = useState<string>("all");
+  const [selectedDepartment, setSelectedDepartment] = useState<string>("all");
+  const [selectedRecruiterId, setSelectedRecruiterId] = useState<string>("all");
   const [jobs, setJobs] = useState<JobOpening[]>([]);
+  const [masterDepartments, setMasterDepartments] = useState<string[]>([]);
+  const [staffUsers, setStaffUsers] = useState<RecruiterOption[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [exporting, setExporting] = useState<boolean>(false);
   const [data, setData] = useState<RecruitmentReportsData | null>(null);
@@ -119,27 +126,47 @@ export default function AnalyticsReports() {
     fetchJobOpenings()
       .then((list) => setJobs(Array.isArray(list) ? list : []))
       .catch(() => setJobs([]));
+    fetchMasters("department")
+      .then((list) => setMasterDepartments(list.filter((m) => m.is_active).map((m) => m.name)))
+      .catch(() => setMasterDepartments([]));
+    getUsers()
+      .then((list) =>
+        setStaffUsers(
+          (Array.isArray(list) ? list : []).map((u) => ({
+            id: u.id,
+            name: u.full_name || u.email,
+          })),
+        ),
+      )
+      .catch(() => setStaffUsers([]));
   }, []);
 
-  const loadReports = async (rangeDays: number, jobId: string) => {
+  const loadReports = async (
+    rangeDays: number,
+    jobId: string,
+    department: string,
+    recruiterId: string,
+  ) => {
     setLoading(true);
     setError(null);
     try {
       const res = await fetchRecruitmentReports({
         days: rangeDays,
         jobId: jobId !== "all" ? jobId : undefined,
+        department: department !== "all" ? department : undefined,
+        recruiterId: recruiterId !== "all" ? recruiterId : undefined,
       });
       setData(res);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load recruitment reports");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load recruitment reports");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadReports(days, selectedJobId);
-  }, [days, selectedJobId]);
+    loadReports(days, selectedJobId, selectedDepartment, selectedRecruiterId);
+  }, [days, selectedJobId, selectedDepartment, selectedRecruiterId]);
 
   const handleDownload = async () => {
     setExporting(true);
@@ -147,13 +174,52 @@ export default function AnalyticsReports() {
       await downloadRecruitmentReportsCsv({
         days,
         jobId: selectedJobId !== "all" ? selectedJobId : undefined,
+        department: selectedDepartment !== "all" ? selectedDepartment : undefined,
+        recruiterId: selectedRecruiterId !== "all" ? selectedRecruiterId : undefined,
       });
-    } catch (err: any) {
-      alert(err?.message || "Failed to download reports CSV");
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Failed to download reports CSV");
     } finally {
       setExporting(false);
     }
   };
+
+  const departmentOptions = useMemo(() => {
+    const set = new Set<string>();
+    masterDepartments.forEach((d) => {
+      if (d?.trim()) set.add(d.trim());
+    });
+    jobs.forEach((j) => {
+      if (j.department?.trim()) set.add(j.department.trim());
+    });
+    (data?.hiring_by_department ?? []).forEach((d) => {
+      if (d.department?.trim() && d.department !== "Other") set.add(d.department.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [masterDepartments, jobs, data?.hiring_by_department]);
+
+  const recruiterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    staffUsers.forEach((u) => {
+      if (u.id) map.set(u.id, u.name || u.id);
+    });
+    jobs.forEach((j) => {
+      if (j.created_by?.id && !map.has(j.created_by.id)) {
+        map.set(j.created_by.id, j.created_by.name || j.created_by.id);
+      }
+    });
+    (data?.recruiter_performance ?? []).forEach((r) => {
+      if (r.recruiter_id && !map.has(r.recruiter_id)) {
+        map.set(r.recruiter_id, r.recruiter_name || r.recruiter_id);
+      }
+    });
+    return Array.from(map.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [staffUsers, jobs, data?.recruiter_performance]);
+
+  const hasActiveFilters =
+    selectedJobId !== "all" || selectedDepartment !== "all" || selectedRecruiterId !== "all";
 
   if (loading && !data) {
     return (
@@ -617,7 +683,7 @@ export default function AnalyticsReports() {
             )}
 
             <button
-              onClick={() => loadReports(days, selectedJobId)}
+              onClick={() => loadReports(days, selectedJobId, selectedDepartment, selectedRecruiterId)}
               title="Refresh reports"
               className="p-2 text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-lg shadow-xs hover:bg-slate-50 transition"
             >
@@ -652,6 +718,71 @@ export default function AnalyticsReports() {
           );
         })}
       </div>
+
+      {activeTab !== "custom" && (
+        <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <Filter size={14} className="text-teal-600" />
+            <span>Filters</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by Department"
+              value={selectedDepartment}
+              onChange={(e) => setSelectedDepartment(e.target.value)}
+              className="text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-hidden cursor-pointer"
+            >
+              <option value="all">All Departments</option>
+              {departmentOptions.map((dept) => (
+                <option key={dept} value={dept}>
+                  {dept}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by Job"
+              value={selectedJobId}
+              onChange={(e) => setSelectedJobId(e.target.value)}
+              className="text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-hidden cursor-pointer"
+            >
+              <option value="all">All Jobs</option>
+              {jobs.map((job) => (
+                <option key={job.id} value={job.id}>
+                  {job.title}{job.department ? ` (${job.department})` : ""}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by Recruiter"
+              value={selectedRecruiterId}
+              onChange={(e) => setSelectedRecruiterId(e.target.value)}
+              className="text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-hidden cursor-pointer"
+            >
+              <option value="all">All Recruiters</option>
+              {recruiterOptions.map((rec) => (
+                <option key={rec.id} value={rec.id}>
+                  {rec.name}
+                </option>
+              ))}
+            </select>
+
+            {hasActiveFilters && (
+              <button
+                onClick={() => {
+                  setSelectedDepartment("all");
+                  setSelectedJobId("all");
+                  setSelectedRecruiterId("all");
+                }}
+                className="text-xs font-semibold text-teal-700 hover:text-teal-800 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 transition cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ── Tab Content ───────────────────────────────────────────────────── */}
       {activeTab === "dashboard" && (
@@ -733,47 +864,16 @@ export default function AnalyticsReports() {
 
       {activeTab === "jobs" && (
         <div className="space-y-4">
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <Filter size={14} className="text-teal-600" />
-              <span>Filter by Job Opening</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="Filter by Job"
-                value={selectedJobId}
-                onChange={(e) => setSelectedJobId(e.target.value)}
-                className="text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-hidden cursor-pointer"
-              >
-                <option value="all">All Jobs</option>
-                {jobs.map((job) => (
-                  <option key={job.id} value={job.id}>
-                    {job.title}{job.department ? ` (${job.department})` : ""}
-                  </option>
-                ))}
-              </select>
-              {selectedJobId !== "all" && (
-                <button
-                  onClick={() => setSelectedJobId("all")}
-                  className="text-xs font-semibold text-teal-700 hover:text-teal-800 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 transition cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-          </div>
-
           {renderDepartmentCard("")}
         </div>
       )}
 
       {activeTab === "custom" && (
-        <div className="bg-white rounded-xl border border-slate-200 p-10 shadow-xs text-center space-y-2">
-          <h2 className="text-sm font-bold text-slate-900">Custom Reports</h2>
-          <p className="text-xs text-slate-500">
-            Coming soon — custom report builder and saved report templates will appear here.
-          </p>
-        </div>
+        <CustomReportsPanel
+          jobs={jobs}
+          departments={departmentOptions}
+          recruiters={recruiterOptions}
+        />
       )}
     </div>
   );

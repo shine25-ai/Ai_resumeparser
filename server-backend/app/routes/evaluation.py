@@ -11,8 +11,10 @@ from pydantic import BaseModel, Field
 
 from app.core.database import get_database
 from app.core.dependencies import require_can
+from app.core.exceptions import BadRequestError, NotFoundError
 from app.repositories.base_repository import BaseRepository
 from app.schemas.evaluation import (
+    EvaluationCriterionIn,
     EvaluationFormCreate,
     EvaluationReopenRequest,
     InterviewEvaluationSave,
@@ -20,6 +22,7 @@ from app.schemas.evaluation import (
 )
 from app.services.evaluation_service import DEFAULT_TIMEZONE, EvaluationService
 from app.services.evaluation_service import stage_suggestion
+from app.utils.helpers import utc_now
 from app.utils.constants import (
     EVALUATION_FORMS_COLLECTION,
     INTERVIEW_EVALUATIONS_COLLECTION,
@@ -115,6 +118,24 @@ async def check_panel_conflicts(
 forms_router = APIRouter(prefix="/api/v1/evaluation-forms", tags=["Evaluation Forms"])
 
 
+class EvaluationCriterionPayload(EvaluationCriterionIn):
+    description: Optional[str] = Field(default=None, max_length=500)
+
+
+class EvaluationFormPayload(EvaluationFormCreate):
+    criteria: List[EvaluationCriterionPayload] = Field(..., min_length=1)
+
+
+def _criteria_dicts(criteria: List[EvaluationCriterionPayload]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for c in criteria:
+        item = {"id": c.id, "label": c.label, "weight": c.weight}
+        if c.description is not None:
+            item["description"] = c.description
+        out.append(item)
+    return out
+
+
 @forms_router.get("", summary="List evaluation forms", dependencies=[Depends(require_can("evaluations:view"))])
 async def list_forms(service: EvaluationService = Depends(get_evaluation_service)) -> List[Dict[str, Any]]:
     return await service.list_forms()
@@ -127,11 +148,64 @@ async def list_forms(service: EvaluationService = Depends(get_evaluation_service
     dependencies=[Depends(require_can("evaluations:create"))],
 )
 async def create_form(
-    payload: EvaluationFormCreate,
+    payload: EvaluationFormPayload,
     current_user: dict = Depends(require_can("evaluations:create")),
     service: EvaluationService = Depends(get_evaluation_service),
 ) -> Dict[str, Any]:
-    return await service.create_form(payload.model_dump(), current_user)
+    created = await service.create_form(payload.model_dump(), current_user)
+    if any(c.description is not None for c in payload.criteria):
+        updated = await service.forms.update(created["id"], {"criteria": _criteria_dicts(payload.criteria)})
+        if updated:
+            return updated
+    return created
+
+
+@forms_router.put(
+    "/{form_id}",
+    summary="Update an existing evaluation form",
+    dependencies=[Depends(require_can("settings:edit"))],
+)
+async def update_form(
+    form_id: str,
+    payload: EvaluationFormPayload,
+    service: EvaluationService = Depends(get_evaluation_service),
+) -> Dict[str, Any]:
+    existing = await service.forms.get_by_id(form_id)
+    if not existing:
+        raise NotFoundError("Evaluation form not found.")
+    ids = [c.id for c in payload.criteria]
+    if len(ids) != len(set(ids)):
+        raise BadRequestError("Each criterion needs a unique id.")
+    if sum(c.weight for c in payload.criteria) <= 0:
+        raise BadRequestError("Criteria weights must add up to more than zero.")
+    updated = await service.forms.update(
+        form_id,
+        {
+            "name": payload.name,
+            "job_id": payload.job_id,
+            "round_number": payload.round_number,
+            "scale_max": payload.scale_max,
+            "criteria": _criteria_dicts(payload.criteria),
+            "updated_at": utc_now().isoformat(),
+        },
+    )
+    if not updated:
+        raise NotFoundError("Evaluation form not found.")
+    return updated
+
+
+@forms_router.delete(
+    "/{form_id}",
+    summary="Delete an evaluation form",
+    dependencies=[Depends(require_can("settings:edit"))],
+)
+async def delete_form(
+    form_id: str,
+    service: EvaluationService = Depends(get_evaluation_service),
+) -> Dict[str, bool]:
+    if not await service.forms.delete(form_id):
+        raise NotFoundError("Evaluation form not found.")
+    return {"deleted": True}
 
 
 interview_eval_router = APIRouter(prefix="/api/v1/interviews", tags=["Interview Evaluations"])
