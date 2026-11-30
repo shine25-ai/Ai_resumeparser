@@ -85,7 +85,13 @@ export async function recalculateCandidateSkills(candidateId: string): Promise<C
 export async function editCandidateSkill(
   candidateId: string,
   skillName: string,
-  payload: { proficiency: number; skill_class?: string; years_experience?: number; last_used?: string }
+  payload: {
+    proficiency: number;
+    skill_class?: string;
+    verified?: boolean;
+    years_experience?: number;
+    last_used?: string;
+  }
 ): Promise<CandidateSkill> {
   const res = await apiFetch(`${BASE_URL}/skills/candidate/${candidateId}/${encodeURIComponent(skillName)}`, {
     method: "PUT",

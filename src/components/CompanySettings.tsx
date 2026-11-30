@@ -9,7 +9,7 @@ import { useTheme } from "../theme/ThemeProvider";
 import { careerAssetUrl } from "../careers/api";
 import { fetchCompanies, fetchJobSettings, saveJobSettings, updateCompany, type Company, type TenantSettings } from "../utils/jobsApi";
 import { COMPANY_TYPES, Field, INDUSTRIES, SIZES, inputClass } from "./companies/companyForm";
-import { fetchCompanyUsageMeters, type CompanyUsageMeters, startMfaEnrolment, confirmMfaEnrolment } from "../utils/Api";
+import { fetchCompanyUsageMeters, type CompanyUsageMeters, startMfaEnrolment, confirmMfaEnrolment, apiFetch, BASE_URL } from "../utils/Api";
 
 /**
  * Settings → Company Settings (SRS Screen 21, "Company Settings & Tenant Configuration"): the company profile,
@@ -72,6 +72,17 @@ export default function CompanySettings() {
   const [mfaModal, setMfaModal] = useState<{ secret: string; otpauth_url: string; backup_codes: string[]; qr_svg: string } | null>(null);
   const [totpInput, setTotpInput] = useState("");
   const [enrollingMfa, setEnrollingMfa] = useState(false);
+  const [mfaEnabled, setMfaEnabled] = useState<boolean | null>(() => {
+    try {
+      const me = JSON.parse(localStorage.getItem("user") || "{}");
+      return typeof me.mfa_enabled === "boolean" ? me.mfa_enabled : null;
+    } catch {
+      return null;
+    }
+  });
+  const [disableMfaOpen, setDisableMfaOpen] = useState(false);
+  const [disableCode, setDisableCode] = useState("");
+  const [disablingMfa, setDisablingMfa] = useState(false);
 
   useEffect(() => {
     fetchCompanies()
@@ -87,6 +98,13 @@ export default function CompanySettings() {
       })
       .catch((e) => toast(e instanceof Error ? e.message : "Could not load the company.", "error"));
     fetchJobSettings().then((s) => setApproval({ saved: s.require_approval, now: s.require_approval })).catch(() => undefined);
+    apiFetch(`${BASE_URL}/users/me`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        const u = res?.data || res;
+        if (u && typeof u.mfa_enabled === "boolean") setMfaEnabled(u.mfa_enabled);
+      })
+      .catch(() => undefined);
   }, [toast]);
 
   if (!draft || !company) {
@@ -142,8 +160,45 @@ export default function CompanySettings() {
       toast("2FA authenticator successfully verified and enabled!", "success");
       setMfaModal(null);
       setTotpInput("");
+      setMfaEnabled(true);
+      try {
+        const me = JSON.parse(localStorage.getItem("user") || "{}");
+        localStorage.setItem("user", JSON.stringify({ ...me, mfa_enabled: true }));
+      } catch {
+        // ignore storage errors
+      }
     } catch (err) {
       toast(err instanceof Error ? err.message : "Invalid code. Please check your authenticator.", "error");
+    }
+  };
+
+  const handleDisableMfa = async () => {
+    if (!disableCode.trim()) return;
+    setDisablingMfa(true);
+    try {
+      const res = await apiFetch(`${BASE_URL}/auth/mfa/disable`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: disableCode.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.detail || data?.message || "Could not turn off two-step sign-in.");
+      }
+      toast(data?.message || "Two-step sign-in turned off.", "success");
+      setMfaEnabled(false);
+      setDisableMfaOpen(false);
+      setDisableCode("");
+      try {
+        const me = JSON.parse(localStorage.getItem("user") || "{}");
+        localStorage.setItem("user", JSON.stringify({ ...me, mfa_enabled: false }));
+      } catch {
+        // ignore storage errors
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not turn off two-step sign-in.", "error");
+    } finally {
+      setDisablingMfa(false);
     }
   };
 
@@ -371,19 +426,80 @@ export default function CompanySettings() {
 
           <Card icon={<ShieldCheck size={22} />} title="Two-Factor Authentication (TOTP)" sub="Protect your company staff logins with authenticator apps (Google Authenticator, Authy, 1Password).">
             {!mfaModal ? (
-              <div className="flex items-center justify-between py-2">
-                <div>
-                  <p className="text-sm font-semibold text-slate-800">Authenticator App 2FA</p>
-                  <p className="text-xs text-slate-500">Require time-based one-time passcodes (TOTP) and backup codes during login.</p>
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-800">Authenticator App 2FA</p>
+                    <p className="text-xs text-slate-500">
+                      {mfaEnabled === true
+                        ? "Two-step sign-in is currently enabled on your account."
+                        : "Require time-based one-time passcodes (TOTP) and backup codes during login."}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {mfaEnabled !== true && (
+                      <button
+                        type="button"
+                        onClick={startMfa}
+                        disabled={enrollingMfa}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                      >
+                        {enrollingMfa ? <Loader2 size={13} className="animate-spin" /> : <QrCode size={13} />} Set Up 2FA
+                      </button>
+                    )}
+                    {mfaEnabled !== false && !disableMfaOpen && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDisableCode("");
+                          setDisableMfaOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                      >
+                        Turn off two-step sign-in
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={startMfa}
-                  disabled={enrollingMfa}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
-                >
-                  {enrollingMfa ? <Loader2 size={13} className="animate-spin" /> : <QrCode size={13} />} Set Up 2FA
-                </button>
+
+                {disableMfaOpen && (
+                  <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50/40 p-4">
+                    <div>
+                      <h3 className="text-sm font-bold text-rose-900">Confirm turning off two-step sign-in</h3>
+                      <p className="text-xs text-rose-700">
+                        Turning this off removes authenticator verification from your account. Enter a current 6-digit authenticator code or backup code to confirm.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder="Authenticator or backup code"
+                        value={disableCode}
+                        onChange={(e) => setDisableCode(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-mono max-w-[220px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleDisableMfa}
+                        disabled={disablingMfa || !disableCode.trim()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                      >
+                        {disablingMfa ? <Loader2 size={13} className="animate-spin" /> : null}
+                        Confirm Turn Off
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDisableMfaOpen(false);
+                          setDisableCode("");
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-4 rounded-xl border border-indigo-100 bg-indigo-50/30 p-4">

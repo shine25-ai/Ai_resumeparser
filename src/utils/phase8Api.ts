@@ -63,6 +63,7 @@ export const RECOMMENDATION_LABELS: Record<Recommendation, string> = {
 export interface EvaluationCriterion {
   id: string;
   label: string;
+  description?: string;
   weight: number;
 }
 
@@ -152,6 +153,33 @@ export const createEvaluationForm = async (payload: {
   job_id?: string | null;
   round_number?: number | null;
 }): Promise<EvaluationForm> => readJson(await apiFetch(FORMS_URL, authJson("POST", payload)));
+
+export const updateEvaluationForm = async (
+  id: string,
+  payload: {
+    name: string;
+    scale_max: number;
+    criteria: EvaluationCriterion[];
+    job_id?: string | null;
+    round_number?: number | null;
+  },
+): Promise<EvaluationForm> =>
+  readJson(await apiFetch(`${FORMS_URL}/${encodeURIComponent(id)}`, authJson("PUT", payload)));
+
+export const deleteEvaluationForm = async (id: string): Promise<{ deleted: boolean }> =>
+  readJson(await apiFetch(`${FORMS_URL}/${encodeURIComponent(id)}`, { method: "DELETE" }));
+
+export const reopenEvaluation = async (
+  interviewId: string,
+  userId: string,
+  reason: string,
+): Promise<PanelEvaluation> =>
+  readJson(
+    await apiFetch(
+      `${INTERVIEWS_API}/${encodeURIComponent(interviewId)}/evaluations/${encodeURIComponent(userId)}/reopen`,
+      authJson("POST", { reason }),
+    ),
+  );
 
 export const getPanelView = async (interviewId: string): Promise<PanelView> =>
   readJson(await apiFetch(`${INTERVIEWS_API}/${interviewId}/evaluations`));
