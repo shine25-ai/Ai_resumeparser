@@ -150,6 +150,17 @@ export interface KeyInsightItem {
   category: string;
 }
 
+export interface ExperienceDistributionItem {
+  label: "0-2 yrs" | "3-5 yrs" | "6-10 yrs" | "10+ yrs" | string;
+  count: number;
+}
+
+export interface InterviewSuccessRate {
+  selected: number;
+  rejected: number;
+  rate: number | null;
+}
+
 export interface RecruitmentReportsData {
   kpis: {
     jobs_opened: DashboardKpiItem;
@@ -165,6 +176,8 @@ export interface RecruitmentReportsData {
   hiring_by_department: DepartmentFillItem[];
   recruiter_performance: RecruiterProductivityItem[];
   key_insights: KeyInsightItem[];
+  experience_distribution?: ExperienceDistributionItem[];
+  interview_success_rate?: InterviewSuccessRate;
   range_days?: number;
   start_date: string;
   end_date: string;
@@ -254,7 +267,7 @@ export async function downloadRecruitmentReportsCsv(params: ReportQueryParams = 
   const url = window.URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `recruitment_report_${params.days || 90}d.csv`;
+  a.download = `recruitment_report_${params.allTime ? "all" : `${params.days || 90}d`}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();

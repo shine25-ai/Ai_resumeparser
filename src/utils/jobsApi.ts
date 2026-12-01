@@ -329,11 +329,19 @@ export const companiesExportUrl = (includeArchived = false) => `${COMPANIES}/exp
 export const fetchAllCompanies = async (includeArchived = false): Promise<Company[]> =>
   readJson(await apiFetch(`${COMPANIES}?all=true${includeArchived ? "&include_archived=true" : ""}`));
 
+export interface ExtraAdmin {
+  full_name: string;
+  email: string;
+  phone?: string;
+}
+
 export interface NewWorkspace extends CompanyChanges {
   name: string;
   slug?: string;
   email_domains: string[];
-  admin?: { full_name: string; email: string; password: string };
+  admin?: { full_name: string; email: string; password: string; admin_phone?: string };
+  admin_phone?: string;
+  extra_admins?: ExtraAdmin[];
   /** Colours and logo, saved as the new company's branding. */
   branding?: { colors?: Record<string, string>; logo_url?: string };
   /** The careers page headline. */

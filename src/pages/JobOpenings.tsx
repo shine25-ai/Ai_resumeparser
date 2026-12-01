@@ -23,6 +23,7 @@ import {
   jobsExportUrl,
   saveJobSettings,
   saveJobTemplate,
+  updateJobOpening,
   type Company,
   type JobAction,
   type JobApplicationRow,
@@ -329,6 +330,8 @@ export default function JobOpenings() {
   const [menuId, setMenuId] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
+  const [openingsDraft, setOpeningsDraft] = useState<Record<string, string>>({});
+  const [savingOpeningsId, setSavingOpeningsId] = useState<string | null>(null);
   const [panelTab, setPanelTab] = useState<PanelTab>("overview");
   const importRef = useRef<HTMLInputElement>(null);
   // Filters
@@ -378,6 +381,40 @@ export default function JobOpenings() {
   }, [searchParams, perms.create, navigate]);
 
   const replaceJob = (job: JobOpening) => setJobs((list) => (list.some((j) => j.id === job.id) ? list.map((j) => (j.id === job.id ? job : j)) : [job, ...list]));
+
+  const saveOpenings = async (job: JobOpening) => {
+    if (!perms.edit || job.status === "ARCHIVED") return;
+    const raw = openingsDraft[job.id];
+    if (raw === undefined) return;
+    const parsed = Number(raw);
+    if (raw.trim() === "" || !Number.isInteger(parsed) || parsed < 0 || parsed > 10000) {
+      toast("Openings must be a whole number between 0 and 10,000.", "error");
+      return;
+    }
+    if (parsed === job.open_positions) {
+      setOpeningsDraft((prev) => {
+        const next = { ...prev };
+        delete next[job.id];
+        return next;
+      });
+      return;
+    }
+    setSavingOpeningsId(job.id);
+    try {
+      const updated = await updateJobOpening(job.id, { open_positions: parsed });
+      replaceJob(updated);
+      setOpeningsDraft((prev) => {
+        const next = { ...prev };
+        delete next[job.id];
+        return next;
+      });
+      toast(`Updated openings for ${updated.code} to ${updated.open_positions}.`, "success");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Could not update openings.", "error");
+    } finally {
+      setSavingOpeningsId(null);
+    }
+  };
 
   const act: Act = async (job, action) => {
     setMenuId(null);
@@ -676,6 +713,7 @@ export default function JobOpenings() {
                     <th className="px-3 py-3">Department</th>
                     <th className={`px-3 py-3 ${wide}`}>Location</th>
                     <th className={`px-3 py-3 ${wide}`}>Experience</th>
+                    <th className="px-3 py-3 text-center">Openings</th>
                     <th className="px-3 py-3 text-center">Applicants</th>
                     <th className="px-3 py-3">Status</th>
                     <th className={`px-3 py-3 ${wide}`}>Closing Date</th>
@@ -684,11 +722,19 @@ export default function JobOpenings() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
-                    <tr><td colSpan={perms.publish || perms.remove ? 10 : 9} className="px-4 py-6 text-slate-500"><Loader2 size={14} className="mr-2 inline animate-spin" />Loading jobs…</td></tr>
+                    <tr><td colSpan={perms.publish || perms.remove ? 11 : 10} className="px-4 py-6 text-slate-500"><Loader2 size={14} className="mr-2 inline animate-spin" />Loading jobs…</td></tr>
                   ) : shown.length === 0 ? (
-                    <tr><td colSpan={perms.publish || perms.remove ? 10 : 9} className="px-4 py-6 text-slate-500">{jobs.length ? "No jobs match these filters." : perms.create ? "No jobs yet. Create your first job opening." : "No jobs yet."}</td></tr>
+                    <tr><td colSpan={perms.publish || perms.remove ? 11 : 10} className="px-4 py-6 text-slate-500">{jobs.length ? "No jobs match these filters." : perms.create ? "No jobs yet. Create your first job opening." : "No jobs yet."}</td></tr>
                   ) : (
-                    pageRows.map((j, i) => (
+                    pageRows.map((j, i) => {
+                      const draftStr = openingsDraft[j.id] ?? String(j.open_positions ?? 0);
+                      const parsedDraft = Number(draftStr);
+                      const isOpeningsDirty =
+                        openingsDraft[j.id] !== undefined &&
+                        draftStr.trim() !== "" &&
+                        !Number.isNaN(parsedDraft) &&
+                        parsedDraft !== j.open_positions;
+                      return (
                       <tr key={j.id} className={`cursor-pointer ${j.id === panelId ? "bg-indigo-50/60" : "hover:bg-slate-50"}`} onClick={() => openPanel(j.id)}>
                         {(perms.publish || perms.remove) && (
                           <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
@@ -703,6 +749,42 @@ export default function JobOpenings() {
                         <td className="px-3 py-3 text-slate-600">{j.department || "—"}</td>
                         <td className={`px-3 py-3 text-slate-600 ${wide}`}>{j.location ? <span className="inline-flex items-center gap-1"><MapPin size={13} className="text-slate-400" />{j.location}</span> : "—"}</td>
                         <td className={`whitespace-nowrap px-3 py-3 text-slate-600 ${wide}`}>{j.experience || "—"}</td>
+                        <td className="px-3 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          {perms.edit && j.status !== "ARCHIVED" ? (
+                            <div className="inline-flex items-center gap-1">
+                              <input
+                                type="number"
+                                min={0}
+                                max={10000}
+                                aria-label={`Openings for ${j.title}`}
+                                value={draftStr}
+                                onChange={(e) => setOpeningsDraft((prev) => ({ ...prev, [j.id]: e.target.value }))}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && isOpeningsDirty) {
+                                    e.preventDefault();
+                                    saveOpenings(j);
+                                  }
+                                }}
+                                className="w-14 rounded-lg border border-slate-300 bg-white px-1.5 py-1 text-center text-xs font-semibold text-slate-800 tabular-nums focus:border-indigo-500 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => saveOpenings(j)}
+                                disabled={!isOpeningsDirty || savingOpeningsId === j.id}
+                                className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                                  isOpeningsDirty
+                                    ? "bg-indigo-600 text-white hover:bg-indigo-700"
+                                    : "border border-slate-200 bg-slate-50 text-slate-400"
+                                } disabled:opacity-50`}
+                                title="Save openings"
+                              >
+                                {savingOpeningsId === j.id ? <Loader2 size={12} className="animate-spin" /> : "Save"}
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs font-semibold text-slate-700 tabular-nums">{j.open_positions}</span>
+                          )}
+                        </td>
                         <td className="px-3 py-3 text-center"><span className="inline-block min-w-[40px] rounded-full bg-sky-50 px-2 py-0.5 text-xs font-bold text-sky-700 tabular-nums">{j.applications_count}</span></td>
                         <td className="px-3 py-3"><StatusPill status={j.status} /></td>
                         <td className={`whitespace-nowrap px-3 py-3 text-slate-500 ${wide}`}>{j.closing_date ? fmtDate(j.closing_date) : "–"}</td>
@@ -724,7 +806,8 @@ export default function JobOpenings() {
                           </div>
                         </td>
                       </tr>
-                    ))
+                    );
+                    })
                   )}
                 </tbody>
               </table>
