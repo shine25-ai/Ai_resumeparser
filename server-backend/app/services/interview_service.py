@@ -295,11 +295,68 @@ class InterviewService:
         )
 
         created = await self.interview_repo.create(interview_doc.to_dict())
+        created = await self._link_job_application(created, created_by)
         logger.info(f"Scheduled new interview ID '{interview_doc.id}' for candidate '{payload.candidate_name}'")
         await self._notify_interviewers(created, "scheduled", created_by)
         if getattr(payload, "send_invite", False):
             await self._dispatch_invite(interview_doc.id, KIND_INVITE)
         return InterviewResponse.model_validate(created)
+
+    async def _link_job_application(self, interview: Optional[Dict[str, Any]], actor_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        """
+        An interview scheduled for a job opening puts the candidate on that job's pipeline: when the candidate
+        has no application for the job yet (for example a resume uploaded by a recruiter), one is added at the
+        Interviewing stage and linked to the interview. Returns the interview. Never fails the scheduling.
+        """
+        if not interview or not interview.get("job_id") or not interview.get("candidate_id") or interview.get("application_id"):
+            return interview
+        job_id, candidate_id = interview["job_id"], interview["candidate_id"]
+        try:
+            from app.models.job_opening import JobApplicationDocument
+            from app.repositories.company_repository import add_application_to_resume
+            from app.services.pipeline_service import PipelineService
+            from app.utils.constants import JOB_APPLICATIONS_COLLECTION, JOB_OPENINGS_COLLECTION, RESUMES_COLLECTION
+
+            db = self.interview_repo.db
+            opening = await db[JOB_OPENINGS_COLLECTION].find_one({"id": job_id})
+            if not opening:
+                return interview
+            app = await db[JOB_APPLICATIONS_COLLECTION].find_one({"opening_id": job_id, "candidate_id": candidate_id}, {"id": 1})
+            if not app:
+                resume_id = interview.get("resume_id")
+                if not resume_id:
+                    resume = await db[RESUMES_COLLECTION].find_one(
+                        {"$or": [{"candidate_ref": candidate_id}, {"candidate_id": candidate_id}]}, {"id": 1}, sort=[("upload_date", -1)]
+                    )
+                    resume_id = (resume or {}).get("id")
+                if not resume_id:
+                    return interview
+                # The job's own "interview" stage, else the first stage of its workflow
+                stages = (await PipelineService(db).get_workflow(job_id)).get("stages") or []
+                stage = next((st for st in stages if st.get("id") == "interview"), stages[0] if stages else {"id": "interview", "name": "Interviewing"})
+                now = utc_now().isoformat()
+                ref = {"company_id": opening.get("company_id") or "default", "company_name": opening.get("company_name")}
+                app = JobApplicationDocument(
+                    **ref,
+                    opening_id=job_id,
+                    opening_title=opening.get("title") or interview.get("job_title") or "",
+                    applicant_email=interview.get("candidate_email") or "",
+                    resume_id=resume_id,
+                    candidate_id=candidate_id,
+                    stage=stage.get("name") or "Interviewing",
+                    stage_id=stage.get("id") or "interview",
+                    stage_updated_at=now,
+                    source="Added by recruiter",
+                    history=[{"at": now, "action": "added_by_recruiter", "by": actor_id or "", "note": "Added when an interview was scheduled"}],
+                ).to_dict()
+                await db[JOB_APPLICATIONS_COLLECTION].insert_one(dict(app))
+                await add_application_to_resume(db, resume_id, ref, job_id, app["opening_title"], app["submitted_at"])
+                logger.info(f"Added candidate '{candidate_id}' to job '{job_id}' pipeline when scheduling interview '{interview.get('id')}'")
+            await self.interview_repo.collection.update_one({"id": interview["id"]}, {"$set": {"application_id": app["id"]}})
+            return {**interview, "application_id": app["id"]}
+        except Exception as exc:
+            logger.warning(f"Interview {interview.get('id')} not linked to a job application: {exc}")
+            return interview
 
     async def _dispatch_invite(self, interview_id: str, kind: str, reason: Optional[str] = None) -> Dict[str, Any]:
         """Send an invite email with its .ics. A mail failure is logged and never fails the calendar action."""
@@ -420,6 +477,7 @@ class InterviewService:
             )
 
             created = await self.interview_repo.create(interview_doc.to_dict())
+            created = await self._link_job_application(created, created_by)
             created_interviews.append(InterviewResponse.model_validate(created))
             await self._notify_interviewers(created, "scheduled", created_by)
 

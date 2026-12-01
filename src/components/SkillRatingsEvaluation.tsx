@@ -3,6 +3,7 @@ import { Star, Plus, Trash2, Award, Sparkles, AlertCircle, CheckCircle2, HelpCir
 import type { SkillRatingItem, CategoryScoreItem } from "../types/interview";
 import { getSkillsEvaluations, saveSkillsEvaluation } from "../utils/Api";
 import { useFeedback } from "./ui/Feedback";
+import { allowed, getStoredUser } from "./shell/navigation";
 
 interface SkillRatingsEvaluationProps {
   skillRatings: SkillRatingItem[];
@@ -357,6 +358,9 @@ export const SkillRatingsEvaluation: React.FC<SkillRatingsEvaluationProps> = ({
   }, [activeAiScore, activeCategories.length, skillRatings.length, onAiScoreCalculated]);
 
   const handleSaveTemplateInternal = async (skillName: string, categories: any[]) => {
+    // Saving to the company's shared skill list needs skills:create. Without it (interviewers),
+    // the skill and its categories are kept on this evaluation only.
+    if (!allowed(getStoredUser(), "skills:create")) return;
     try {
       // Strictly deduplicate categories case-insensitively before sending payload
       const uniqueCats: any[] = [];
