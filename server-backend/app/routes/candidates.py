@@ -97,7 +97,7 @@ async def list_candidates(
     sort: str = Query("latest", pattern="^(latest|oldest|experience_desc|experience_asc|name)$"),
     page: int = Query(1, ge=1),
     limit: int = Query(25, ge=1, le=100),
-    _user: dict = Depends(get_current_active_user),
+    user: dict = Depends(get_current_active_user),
     service: CandidateService = Depends(get_service),
 ):
     result = await service.list(
@@ -115,25 +115,26 @@ async def list_candidates(
         sort_by=sort,
         page=page,
         limit=limit,
+        user=user,
     )
     return success_response(data=result, message="Candidates retrieved successfully.")
 
 
 @router.get("/summary-stats", summary="Overview KPI cards for Candidate Management")
 async def get_summary_stats(
-    _user: dict = Depends(get_current_active_user),
+    user: dict = Depends(get_current_active_user),
     service: CandidateService = Depends(get_service),
 ):
-    stats = await service.get_summary_stats()
+    stats = await service.get_summary_stats(user=user)
     return success_response(data=stats, message="Candidate summary stats retrieved.")
 
 
 @router.get("/duplicates", summary="Detect duplicate candidate groups")
 async def get_duplicates(
-    _user: dict = Depends(get_current_active_user),
+    user: dict = Depends(get_current_active_user),
     service: CandidateService = Depends(get_service),
 ):
-    groups = await service.get_duplicates()
+    groups = await service.get_duplicates(user=user)
     return success_response(data=groups, message=f"Found {len(groups)} potential duplicate groups.")
 
 
@@ -194,10 +195,10 @@ async def bulk_action(
 @router.get("/{candidate_id}", summary="Candidate 360 profile view")
 async def get_candidate(
     candidate_id: str,
-    _user: dict = Depends(get_current_active_user),
+    user: dict = Depends(get_current_active_user),
     service: CandidateService = Depends(get_service),
 ):
-    data = await service.get(candidate_id)
+    data = await service.get(candidate_id, user=user)
     return success_response(data=data, message="Candidate profile retrieved.")
 
 
@@ -253,7 +254,7 @@ async def reprocess_candidate_resume(
     db: AsyncIOMotorDatabase = Depends(get_database),
     service: CandidateService = Depends(get_service),
 ):
-    cand = await service.get(candidate_id)
+    cand = await service.get(candidate_id, user=user)
     docs = cand.get("documents") or []
     if not docs:
         from app.core.exceptions import BadRequestError

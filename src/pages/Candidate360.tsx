@@ -14,6 +14,7 @@ import {
   GraduationCap,
   History,
   Layers,
+  Link2,
   Loader2,
   Mail,
   MapPin,
@@ -31,11 +32,16 @@ import {
   X,
 } from "lucide-react";
 
-import { apiFetch, BASE_URL } from "../utils/Api";
+import { apiFetch, BASE_URL, getResumeCategories, updateResume } from "../utils/Api";
+import { createCandidateTrackingLink } from "../utils/atsApi";
 import { useFeedback } from "../components/ui/Feedback";
 import { ConfidenceBadge } from "./Applications";
 import { setApplicationReview } from "../utils/applicationsApi";
 import JobMatchBadge from "../components/JobMatchBadge";
+import { CandidateEditModal } from "../components/CandidateEditModal";
+import CandidateProjectsSection from "../components/candidates/CandidateProjectsSection";
+import CandidateAiInsightsPanel from "../components/candidates/CandidateAiInsightsPanel";
+import { allowed, getStoredUser } from "../components/shell/navigation";
 import {
   addCandidateNote,
   fetchCandidate360,
@@ -44,6 +50,7 @@ import {
   updateCandidate,
   updateCandidateTags,
   type Candidate360Data,
+  type CandidateAiInsights,
 } from "../utils/candidatesApi";
 import {
   editCandidateSkill,
@@ -111,12 +118,18 @@ export default function Candidate360() {
     ["admin", "superadmin"].includes((currentUser.role || "").toLowerCase()) ||
     !!currentUser.is_superadmin;
   const userPerms = currentUser.permissions || [];
+  const storedUser = getStoredUser();
   const canEditSkills = isAdmin || userPerms.includes("skills:edit");
   const canEraseCandidate = isAdmin || userPerms.includes("candidates:delete");
   const canReviewApp = isAdmin || userPerms.includes("candidates:edit");
+  const canEditProfile = allowed(storedUser, "candidates:edit");
 
   // Modals & form state
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [fullEditModalOpen, setFullEditModalOpen] = useState(false);
+  const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [copyingStatusLink, setCopyingStatusLink] = useState(false);
   const [editForm, setEditForm] = useState({
     full_name: "",
     email: "",
@@ -179,6 +192,12 @@ export default function Candidate360() {
   useEffect(() => {
     loadCandidate();
   }, [loadCandidate]);
+
+  useEffect(() => {
+    getResumeCategories()
+      .then(setCategoryOptions)
+      .catch(() => {});
+  }, []);
 
   // Handle Edit Save
   const handleSaveEdit = async () => {
@@ -365,6 +384,64 @@ export default function Candidate360() {
     }
   };
 
+  const handleCategoryChange = async (nextCategory: string) => {
+    const resumeId = candidate?.documents?.[selectedDocIndex]?.id || candidate?.documents?.[0]?.id;
+    if (!resumeId || !canEditProfile) return;
+    setSavingCategory(true);
+    try {
+      await updateResume(resumeId, { category: nextCategory });
+      setCandidate((prev) => (prev ? { ...prev, category: nextCategory || null } : prev));
+      toast(nextCategory ? `Category updated to "${nextCategory}".` : "Category cleared.", "success");
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to update category", "error");
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleCopyStatusLink = async () => {
+    if (!candidate) return;
+    setCopyingStatusLink(true);
+    try {
+      const resumeId = candidate.documents?.[selectedDocIndex]?.id || candidate.documents?.[0]?.id;
+      let res: { candidate_id: string; token: string; path: string };
+      try {
+        res = await createCandidateTrackingLink(candidate.id);
+      } catch (primaryErr) {
+        if (resumeId && resumeId !== candidate.id) {
+          res = await createCandidateTrackingLink(resumeId);
+        } else {
+          throw primaryErr;
+        }
+      }
+      const rawPath = res.path || (res.token ? `/track/${res.token}` : "");
+      if (!rawPath) {
+        throw new Error("Tracking link was not returned by the server.");
+      }
+      const fullUrl = rawPath.startsWith("http")
+        ? rawPath
+        : `${window.location.origin}${rawPath.startsWith("/") ? "" : "/"}${rawPath}`;
+
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullUrl);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = fullUrl;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      toast("Status link copied to clipboard.", "success");
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to generate status link", "error");
+    } finally {
+      setCopyingStatusLink(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex h-96 items-center justify-center">
@@ -399,6 +476,39 @@ export default function Candidate360() {
   const activeApp = candidate.applications?.[0] as
     | (Candidate360Data["applications"][number] & { review_status?: string })
     | undefined;
+  const currentCategory = candidate.category ?? primaryDoc?.category ?? "";
+  const canUpdateCategory = Boolean(primaryDoc?.id) && canEditProfile;
+  const selectCategoryOptions = Array.from(
+    new Set([...categoryOptions, ...(currentCategory ? [currentCategory] : [])])
+  );
+  const resolvedProjects =
+    candidate.projects && candidate.projects.length > 0
+      ? candidate.projects
+      : Array.isArray(parsed.projects)
+        ? parsed.projects
+        : [];
+  const aiEval = primaryDoc?.ai_evaluation || {};
+  const resolvedAiInsights: CandidateAiInsights = {
+    personality:
+      candidate.ai_insights?.personality && Object.keys(candidate.ai_insights.personality).length > 0
+        ? candidate.ai_insights.personality
+        : aiEval.personality_analysis || {},
+    strengths: candidate.ai_insights?.strengths?.length
+      ? candidate.ai_insights.strengths
+      : Array.isArray(aiEval.skill_strengths)
+        ? aiEval.skill_strengths
+        : [],
+    red_flags: candidate.ai_insights?.red_flags?.length
+      ? candidate.ai_insights.red_flags
+      : Array.isArray(aiEval.resume_red_flags)
+        ? aiEval.resume_red_flags
+        : [],
+    upskilling: candidate.ai_insights?.upskilling?.length
+      ? candidate.ai_insights.upskilling
+      : Array.isArray(aiEval.career_analysis?.recommended_upskilling)
+        ? aiEval.career_analysis.recommended_upskilling
+        : [],
+  };
 
   const renderConfidenceBadge = (fieldKey: string, hasExtractedValue: boolean) => {
     const fieldsMap = confidence?.fields as Record<string, unknown> | undefined;
@@ -565,6 +675,27 @@ export default function Candidate360() {
               <span>Edit Details</span>
             </button>
 
+            {canEditProfile && (
+              <button
+                type="button"
+                onClick={() => setFullEditModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 shadow-sm hover:bg-indigo-100"
+              >
+                <Edit3 size={14} />
+                <span>Edit full profile</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleCopyStatusLink}
+              disabled={copyingStatusLink}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+            >
+              {copyingStatusLink ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}
+              <span>Status link</span>
+            </button>
+
             <button
               onClick={() => setTagModalOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
@@ -596,30 +727,59 @@ export default function Candidate360() {
           </div>
         </div>
 
-        {/* Tags bar */}
-        <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
-          <span className="text-xs font-semibold text-slate-500 mr-1">Tags:</span>
-          {candidate.tags && candidate.tags.length > 0 ? (
-            candidate.tags.map((t, idx) => (
-              <span
-                key={idx}
-                className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700"
+        {/* Tags & Resume Category bar */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-500 mr-1">Tags:</span>
+            {candidate.tags && candidate.tags.length > 0 ? (
+              candidate.tags.map((t, idx) => (
+                <span
+                  key={idx}
+                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700"
+                >
+                  <span>{t}</span>
+                  <button onClick={() => handleRemoveTag(t)} className="text-slate-400 hover:text-slate-600">
+                    <X size={12} />
+                  </button>
+                </span>
+              ))
+            ) : (
+              <span className="text-xs text-slate-400">No tags assigned</span>
+            )}
+            <button
+              onClick={() => setTagModalOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-xs text-slate-500 hover:border-slate-400 hover:text-slate-700"
+            >
+              <Plus size={12} /> Add
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <span className="font-semibold text-slate-500">Category:</span>
+            {canUpdateCategory ? (
+              <select
+                value={currentCategory}
+                disabled={savingCategory}
+                onChange={(e) => handleCategoryChange(e.target.value)}
+                aria-label="Resume Category"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
               >
-                <span>{t}</span>
-                <button onClick={() => handleRemoveTag(t)} className="text-slate-400 hover:text-slate-600">
-                  <X size={12} />
-                </button>
+                <option value="">Not set</option>
+                {selectCategoryOptions.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            ) : currentCategory ? (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800">
+                <Tag size={11} />
+                {currentCategory}
               </span>
-            ))
-          ) : (
-            <span className="text-xs text-slate-400">No tags assigned</span>
-          )}
-          <button
-            onClick={() => setTagModalOpen(true)}
-            className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-xs text-slate-500 hover:border-slate-400 hover:text-slate-700"
-          >
-            <Plus size={12} /> Add
-          </button>
+            ) : (
+              <span className="text-slate-400">—</span>
+            )}
+          </div>
         </div>
       </div>
 
@@ -666,7 +826,7 @@ export default function Candidate360() {
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Notice Period</div>
               <div className="mt-1 text-2xl font-bold text-slate-900">
-                {activeApp?.form?.notice_period || "30 Days"}
+                {activeApp?.form?.notice_period || parsed.notice_period || "—"}
               </div>
             </div>
 
@@ -910,6 +1070,12 @@ export default function Candidate360() {
               <p className="text-xs text-slate-400">No education entries extracted.</p>
             )}
           </div>
+
+          {/* Projects */}
+          <CandidateProjectsSection projects={resolvedProjects} />
+
+          {/* AI Insights */}
+          <CandidateAiInsightsPanel insights={resolvedAiInsights} />
         </div>
       )}
 
@@ -1396,6 +1562,17 @@ export default function Candidate360() {
           </div>
         </div>
       )}
+
+      {/* ── Full A-Z Candidate Edit Modal ── */}
+      <CandidateEditModal
+        isOpen={fullEditModalOpen}
+        onClose={() => setFullEditModalOpen(false)}
+        candidateId={candidate.id}
+        onSuccess={() => {
+          toast("Candidate profile updated.", "success");
+          loadCandidate();
+        }}
+      />
     </div>
   );
 }

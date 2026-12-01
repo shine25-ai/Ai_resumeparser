@@ -14,6 +14,7 @@ import {
   CreditCard,
   ChevronRight,
   TrendingUp,
+  TrendingDown,
   Clock,
   Loader2,
   RefreshCw,
@@ -31,6 +32,21 @@ import {
   fetchPlatformDashboard,
   type PlatformDashboardData,
 } from "../utils/analyticsApi";
+
+function renderChangePct(pct: number | null | undefined, extraLabel?: string) {
+  if (pct === null || pct === undefined || Number.isNaN(pct)) return null;
+  const colorClass = pct === 0 ? "text-slate-500" : pct > 0 ? "text-emerald-600" : "text-rose-600";
+  const prefix = pct > 0 ? "+" : "";
+  return (
+    <div className={`flex items-center gap-1 text-[11px] font-semibold mt-2 ${colorClass}`}>
+      {pct < 0 ? <TrendingDown size={12} /> : <TrendingUp size={12} />}
+      <span>
+        {prefix}
+        {pct}%{extraLabel ? ` ${extraLabel}` : ""}
+      </span>
+    </div>
+  );
+}
 
 export default function SuperAdminDashboard() {
   const navigate = useNavigate();
@@ -124,12 +140,9 @@ export default function SuperAdminDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.total_companies.value?.toLocaleString() ?? 48}
+            {kpis?.total_companies?.value != null ? kpis.total_companies.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.total_companies.change_pct ?? 14.3}% vs. previous {days} days</span>
-          </div>
+          {renderChangePct(kpis?.total_companies?.change_pct, `vs. previous ${days} days`)}
         </div>
 
         {/* Card 2: Active Companies */}
@@ -141,12 +154,9 @@ export default function SuperAdminDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.active_companies.value?.toLocaleString() ?? 42}
+            {kpis?.active_companies?.value != null ? kpis.active_companies.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.active_companies.change_pct ?? 10.5}%</span>
-          </div>
+          {renderChangePct(kpis?.active_companies?.change_pct)}
         </div>
 
         {/* Card 3: Active Jobs */}
@@ -158,12 +168,9 @@ export default function SuperAdminDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.active_jobs.value?.toLocaleString() ?? "1,256"}
+            {kpis?.active_jobs?.value != null ? kpis.active_jobs.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.active_jobs.change_pct ?? 18.7}%</span>
-          </div>
+          {renderChangePct(kpis?.active_jobs?.change_pct)}
         </div>
 
         {/* Card 4: Total Candidates */}
@@ -175,12 +182,9 @@ export default function SuperAdminDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.total_candidates.value?.toLocaleString() ?? "26,340"}
+            {kpis?.total_candidates?.value != null ? kpis.total_candidates.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.total_candidates.change_pct ?? 22.5}%</span>
-          </div>
+          {renderChangePct(kpis?.total_candidates?.change_pct)}
         </div>
 
         {/* Card 5: Interviews */}
@@ -192,12 +196,9 @@ export default function SuperAdminDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.interviews.value?.toLocaleString() ?? "4,892"}
+            {kpis?.interviews?.value != null ? kpis.interviews.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.interviews.change_pct ?? 16.1}%</span>
-          </div>
+          {renderChangePct(kpis?.interviews?.change_pct)}
         </div>
 
         {/* Card 6: Hires (Selected) */}
@@ -209,12 +210,9 @@ export default function SuperAdminDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.hires.value?.toLocaleString() ?? "786"}
+            {kpis?.hires?.value != null ? kpis.hires.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.hires.change_pct ?? 19.8}%</span>
-          </div>
+          {renderChangePct(kpis?.hires?.change_pct)}
         </div>
       </div>
 
@@ -264,27 +262,33 @@ export default function SuperAdminDashboard() {
             </div>
           </div>
 
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={data?.activity_trend || []} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="date" tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                <YAxis tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: "#ffffff", borderRadius: "8px", border: "1px solid #e2e8f0", fontSize: "12px" }}
-                />
-                {(activeTrendTab === "all" || activeTrendTab === "applications") && (
-                  <Line type="monotone" dataKey="applications" stroke="#10b981" strokeWidth={2.5} dot={{ r: 3 }} name="Applications" />
-                )}
-                {(activeTrendTab === "all" || activeTrendTab === "interviews") && (
-                  <Line type="monotone" dataKey="interviews" stroke="#3b82f6" strokeWidth={2.5} dot={{ r: 3 }} name="Interviews" />
-                )}
-                {(activeTrendTab === "all" || activeTrendTab === "hires") && (
-                  <Line type="monotone" dataKey="hires" stroke="#8b5cf6" strokeWidth={2.5} dot={{ r: 3 }} name="Hires" />
-                )}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          {!data?.activity_trend || data.activity_trend.length === 0 ? (
+            <div className="h-64 flex items-center justify-center text-xs text-slate-400 text-center">
+              No recruitment activity recorded for this period yet.
+            </div>
+          ) : (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={data.activity_trend} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                  <XAxis dataKey="date" tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
+                  <YAxis tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: "#ffffff", borderRadius: "8px", border: "1px solid #e2e8f0", fontSize: "12px" }}
+                  />
+                  {(activeTrendTab === "all" || activeTrendTab === "applications") && (
+                    <Line type="monotone" dataKey="applications" stroke="#10b981" strokeWidth={2.5} dot={{ r: 3 }} name="Applications" />
+                  )}
+                  {(activeTrendTab === "all" || activeTrendTab === "interviews") && (
+                    <Line type="monotone" dataKey="interviews" stroke="#3b82f6" strokeWidth={2.5} dot={{ r: 3 }} name="Interviews" />
+                  )}
+                  {(activeTrendTab === "all" || activeTrendTab === "hires") && (
+                    <Line type="monotone" dataKey="hires" stroke="#8b5cf6" strokeWidth={2.5} dot={{ r: 3 }} name="Hires" />
+                  )}
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
 
         {/* Middle: Recruitment Funnel (3 cols) */}
@@ -293,43 +297,43 @@ export default function SuperAdminDashboard() {
             <div className="w-5 h-5 rounded-full bg-teal-50 text-teal-600 flex items-center justify-center text-xs font-bold">
               ▼
             </div>
-            <h2 className="text-sm font-bold text-slate-900">Recruitment Funnel <span className="text-xs font-normal text-slate-500">(Last 30 Days)</span></h2>
+            <h2 className="text-sm font-bold text-slate-900">Recruitment Funnel <span className="text-xs font-normal text-slate-500">(Last {days} Days)</span></h2>
           </div>
 
-          <div className="space-y-2 py-1">
-            {(data?.funnel || [
-              { stage: "Applications", count: 26340, percentage: 100 },
-              { stage: "Screened", count: 16820, percentage: 63.8 },
-              { stage: "Shortlisted", count: 5920, percentage: 22.5 },
-              { stage: "Interviewed", count: 4892, percentage: 18.6 },
-              { stage: "Selected", count: 786, percentage: 3.0 },
-            ]).map((step, idx) => {
-              const colors = [
-                "bg-blue-600",
-                "bg-teal-500",
-                "bg-emerald-500",
-                "bg-amber-500",
-                "bg-orange-500",
-              ];
-              const bg = colors[idx % colors.length];
-              return (
-                <div key={step.stage} className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                    <span>{step.stage}</span>
-                    <span className="text-slate-900 font-bold">
-                      {step.count.toLocaleString()} {step.percentage < 100 ? `(${step.percentage}%)` : ""}
-                    </span>
+          {!data?.funnel || data.funnel.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400">
+              No funnel data recorded yet.
+            </div>
+          ) : (
+            <div className="space-y-2 py-1">
+              {data.funnel.map((step, idx) => {
+                const colors = [
+                  "bg-blue-600",
+                  "bg-teal-500",
+                  "bg-emerald-500",
+                  "bg-amber-500",
+                  "bg-orange-500",
+                ];
+                const bg = colors[idx % colors.length];
+                return (
+                  <div key={step.stage} className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                      <span>{step.stage}</span>
+                      <span className="text-slate-900 font-bold">
+                        {step.count.toLocaleString()} {step.percentage < 100 ? `(${step.percentage}%)` : ""}
+                      </span>
+                    </div>
+                    <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${bg} transition-all duration-500`}
+                        style={{ width: `${step.percentage > 0 ? Math.max(5, step.percentage) : 0}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${bg} transition-all duration-500`}
-                      style={{ width: `${Math.max(5, step.percentage)}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
           <div className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-100">
             Funnel stage distribution across all tenants
           </div>
@@ -432,20 +436,28 @@ export default function SuperAdminDashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
-                {(data?.recent_companies || []).map((c, i) => (
-                  <tr key={c.id || i} className="hover:bg-slate-50/70 transition">
-                    <td className="py-2.5 pr-2 text-slate-400">{i + 1}</td>
-                    <td className="py-2.5 px-2 font-bold text-slate-900">{c.name}</td>
-                    <td className="py-2.5 px-2 text-slate-500">{c.industry}</td>
-                    <td className="py-2.5 px-2 font-semibold text-slate-700">{c.jobs}</td>
-                    <td className="py-2.5 px-2 font-semibold text-slate-700">{c.candidates.toLocaleString()}</td>
-                    <td className="py-2.5 px-2">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        ● {c.status}
-                      </span>
+                {!data?.recent_companies || data.recent_companies.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-xs text-slate-400">
+                      No companies registered yet.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  data.recent_companies.map((c, i) => (
+                    <tr key={c.id || i} className="hover:bg-slate-50/70 transition">
+                      <td className="py-2.5 pr-2 text-slate-400">{i + 1}</td>
+                      <td className="py-2.5 px-2 font-bold text-slate-900">{c.name}</td>
+                      <td className="py-2.5 px-2 text-slate-500">{c.industry}</td>
+                      <td className="py-2.5 px-2 font-semibold text-slate-700">{c.jobs}</td>
+                      <td className="py-2.5 px-2 font-semibold text-slate-700">{c.candidates.toLocaleString()}</td>
+                      <td className="py-2.5 px-2">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          ● {c.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -464,7 +476,11 @@ export default function SuperAdminDashboard() {
                 <Users size={14} className="text-orange-500" />
                 New Companies Registered
               </span>
-              <span className="font-bold text-slate-900">{data?.company_activity.new_companies_registered ?? 6}</span>
+              <span className="font-bold text-slate-900">
+                {data?.company_activity?.new_companies_registered != null
+                  ? data.company_activity.new_companies_registered.toLocaleString()
+                  : "—"}
+              </span>
             </div>
 
             <div className="flex items-center justify-between">
@@ -472,7 +488,11 @@ export default function SuperAdminDashboard() {
                 <Briefcase size={14} className="text-blue-500" />
                 Jobs Published
               </span>
-              <span className="font-bold text-slate-900">{data?.company_activity.jobs_published ?? 128}</span>
+              <span className="font-bold text-slate-900">
+                {data?.company_activity?.jobs_published != null
+                  ? data.company_activity.jobs_published.toLocaleString()
+                  : "—"}
+              </span>
             </div>
 
             <div className="flex items-center justify-between">
@@ -480,7 +500,11 @@ export default function SuperAdminDashboard() {
                 <Users size={14} className="text-teal-500" />
                 New Candidates
               </span>
-              <span className="font-bold text-slate-900">{data?.company_activity.new_candidates?.toLocaleString() ?? "3,420"}</span>
+              <span className="font-bold text-slate-900">
+                {data?.company_activity?.new_candidates != null
+                  ? data.company_activity.new_candidates.toLocaleString()
+                  : "—"}
+              </span>
             </div>
 
             <div className="flex items-center justify-between">
@@ -488,7 +512,11 @@ export default function SuperAdminDashboard() {
                 <Calendar size={14} className="text-amber-500" />
                 Interviews Scheduled
               </span>
-              <span className="font-bold text-slate-900">{data?.company_activity.interviews_scheduled ?? 892}</span>
+              <span className="font-bold text-slate-900">
+                {data?.company_activity?.interviews_scheduled != null
+                  ? data.company_activity.interviews_scheduled.toLocaleString()
+                  : "—"}
+              </span>
             </div>
 
             <div className="flex items-center justify-between">
@@ -496,7 +524,11 @@ export default function SuperAdminDashboard() {
                 <CheckCircle size={14} className="text-emerald-500" />
                 Candidates Selected
               </span>
-              <span className="font-bold text-slate-900">{data?.company_activity.candidates_selected ?? 186}</span>
+              <span className="font-bold text-slate-900">
+                {data?.company_activity?.candidates_selected != null
+                  ? data.company_activity.candidates_selected.toLocaleString()
+                  : "—"}
+              </span>
             </div>
 
             <div className="flex items-center justify-between">
@@ -504,7 +536,11 @@ export default function SuperAdminDashboard() {
                 <Clock size={14} className="text-rose-500" />
                 Jobs Closing in 7 Days
               </span>
-              <span className="font-bold text-slate-900">{data?.company_activity.jobs_closing_7d ?? 24}</span>
+              <span className="font-bold text-slate-900">
+                {data?.company_activity?.jobs_closing_7d != null
+                  ? data.company_activity.jobs_closing_7d.toLocaleString()
+                  : "—"}
+              </span>
             </div>
           </div>
         </div>
@@ -524,27 +560,27 @@ export default function SuperAdminDashboard() {
             </button>
           </div>
 
-          <div className="space-y-3.5">
-            {(data?.recent_activity || [
-              { id: "1", description: 'New company "GreenTech Solutions" registered', time_ago: "15 minutes ago" },
-              { id: "2", description: 'Job "Data Engineer" published by VetraSoft Solutions', time_ago: "42 minutes ago" },
-              { id: "3", description: "120 new applications received across companies", time_ago: "1 hour ago" },
-              { id: "4", description: 'Company "NexaCloud Systems" updated career page', time_ago: "2 hours ago" },
-              { id: "5", description: 'Plan upgraded to "Pro" by BrightMinds Analytics', time_ago: "3 hours ago" },
-            ]).map((act, idx) => {
-              const dots = ["bg-purple-500", "bg-emerald-500", "bg-blue-500", "bg-teal-500", "bg-amber-500"];
-              const dotBg = dots[idx % dots.length];
-              return (
-                <div key={act.id || idx} className="flex items-start gap-2.5 text-xs">
-                  <span className={`w-2 h-2 rounded-full mt-1 shrink-0 ${dotBg}`} />
-                  <div className="flex-1">
-                    <p className="font-medium text-slate-800 leading-snug">{act.description}</p>
-                    <span className="text-[11px] text-slate-400">{act.time_ago}</span>
+          {!data?.recent_activity || data.recent_activity.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-400">
+              No recent platform activity yet.
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              {data.recent_activity.map((act, idx) => {
+                const dots = ["bg-purple-500", "bg-emerald-500", "bg-blue-500", "bg-teal-500", "bg-amber-500"];
+                const dotBg = dots[idx % dots.length];
+                return (
+                  <div key={act.id || idx} className="flex items-start gap-2.5 text-xs">
+                    <span className={`w-2 h-2 rounded-full mt-1 shrink-0 ${dotBg}`} />
+                    <div className="flex-1">
+                      <p className="font-medium text-slate-800 leading-snug">{act.description}</p>
+                      <span className="text-[11px] text-slate-400">{act.time_ago}</span>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>

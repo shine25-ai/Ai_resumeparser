@@ -1,15 +1,15 @@
-from app.core.dependencies import require_access
+from app.core.dependencies import get_current_active_user, require_access
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.schemas.common import ApiResponse
-from app.core.dependencies import get_current_user
 from app.services.ats_operations_service import AtsOperationsService
 
 
 _PIPELINE_ACCESS = require_access("pipeline", {
     ("POST", "/api/v1/ats/candidates/bulk-action"): "pipeline:edit",
+    ("GET", "/api/v1/ats/candidates/{candidate_id}/collaboration"): "candidates:view",
     ("PUT", "/api/v1/ats/candidates/{candidate_id}/tags"): "candidates:edit",
     ("POST", "/api/v1/ats/candidates/{candidate_id}/notes"): "candidates:edit",
     ("GET", "/api/v1/ats/duplicates"): "candidates:view",
@@ -19,6 +19,7 @@ _PIPELINE_ACCESS = require_access("pipeline", {
     ("POST", "/api/v1/ats/offers"): "pipeline:edit",
     ("PATCH", "/api/v1/ats/offers/{offer_id}/status"): "pipeline:edit",
     ("PUT", "/api/v1/ats/onboarding/{candidate_id}"): "pipeline:edit",
+    ("GET", "/api/v1/ats/automation-templates"): "settings:view",
     ("PUT", "/api/v1/ats/automation-templates/{template_id}"): "settings:edit",
     ("POST", "/api/v1/ats/candidates/{candidate_id}/tracking-link"): "pipeline:edit",
     ("GET", "/api/v1/ats/audit-logs"): "audit_logs:view",
@@ -102,7 +103,7 @@ class AutomationTemplatePayload(BaseModel):
 
 # ── Kanban & Bulk Actions ─────────────────────────────────────────────────────
 @router.get("/kanban", response_model=ApiResponse[Dict[str, Any]])
-async def get_kanban(current_user: Any = Depends(get_current_user)):
+async def get_kanban(current_user: Any = Depends(get_current_active_user)):
     data = await _service.get_kanban_board()
     return ApiResponse(success=True, message="Kanban board retrieved", data=data)
 
@@ -111,7 +112,7 @@ async def get_kanban(current_user: Any = Depends(get_current_user)):
 async def move_stage(
     candidate_id: str,
     payload: StageMovePayload,
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     try:
         data = await _service.move_candidate_stage(candidate_id, payload.stage, _actor(current_user))
@@ -123,7 +124,7 @@ async def move_stage(
 @router.post("/candidates/bulk-action", response_model=ApiResponse[Dict[str, Any]])
 async def bulk_action(
     payload: BulkActionPayload,
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     try:
         data = await _service.bulk_action(payload.candidate_ids, payload.action, _actor(current_user))
@@ -134,7 +135,7 @@ async def bulk_action(
 
 # ── Tags, Notes & @Mentions ───────────────────────────────────────────────────
 @router.get("/candidates/{candidate_id}/collaboration", response_model=ApiResponse[Dict[str, Any]])
-async def get_collaboration(candidate_id: str, current_user: Any = Depends(get_current_user)):
+async def get_collaboration(candidate_id: str, current_user: Any = Depends(get_current_active_user)):
     data = await _service.get_collaboration(candidate_id)
     return ApiResponse(success=True, message="Collaboration data retrieved", data=data)
 
@@ -143,7 +144,7 @@ async def get_collaboration(candidate_id: str, current_user: Any = Depends(get_c
 async def update_tags(
     candidate_id: str,
     payload: TagsPayload,
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     data = await _service.update_tags(candidate_id, payload.tags, _actor(current_user))
     return ApiResponse(success=True, message="Tags updated", data=data)
@@ -153,7 +154,7 @@ async def update_tags(
 async def add_note(
     candidate_id: str,
     payload: NotePayload,
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     data = await _service.add_note(candidate_id, payload.text, payload.mentions, _actor(current_user))
     return ApiResponse(success=True, message="Note added", data=data)
@@ -161,7 +162,7 @@ async def add_note(
 
 # ── Duplicate Detection & Merge ───────────────────────────────────────────────
 @router.get("/duplicates", response_model=ApiResponse[List[Dict[str, Any]]])
-async def get_duplicates(current_user: Any = Depends(get_current_user)):
+async def get_duplicates(current_user: Any = Depends(get_current_active_user)):
     data = await _service.get_duplicates()
     return ApiResponse(success=True, message="Duplicate candidates scanned", data=data)
 
@@ -169,7 +170,7 @@ async def get_duplicates(current_user: Any = Depends(get_current_user)):
 @router.post("/duplicates/merge", response_model=ApiResponse[Dict[str, Any]])
 async def merge_duplicates(
     payload: DuplicateMergePayload,
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     try:
         data = await _service.merge_duplicates(payload.primary_id, payload.secondary_id, _actor(current_user))
@@ -180,7 +181,7 @@ async def merge_duplicates(
 
 # ── Interview Scorecards ──────────────────────────────────────────────────────
 @router.get("/scorecards", response_model=ApiResponse[List[Dict[str, Any]]])
-async def get_scorecards(current_user: Any = Depends(get_current_user)):
+async def get_scorecards(current_user: Any = Depends(get_current_active_user)):
     data = await _service.get_scorecards()
     return ApiResponse(success=True, message="Scorecards retrieved", data=data)
 
@@ -188,7 +189,7 @@ async def get_scorecards(current_user: Any = Depends(get_current_user)):
 @router.post("/scorecards", response_model=ApiResponse[Dict[str, Any]])
 async def save_scorecard(
     payload: ScorecardPayload,
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     data = await _service.save_scorecard(payload.model_dump(), _actor(current_user), actor_id=(current_user or {}).get("id") if isinstance(current_user, dict) else None)
     return ApiResponse(success=True, message="Scorecard saved", data=data)
@@ -196,7 +197,7 @@ async def save_scorecard(
 
 # ── Offer Management ──────────────────────────────────────────────────────────
 @router.get("/offers", response_model=ApiResponse[List[Dict[str, Any]]])
-async def get_offers(current_user: Any = Depends(get_current_user)):
+async def get_offers(current_user: Any = Depends(get_current_active_user)):
     data = await _service.get_offers()
     return ApiResponse(success=True, message="Offers retrieved", data=data)
 
@@ -204,7 +205,7 @@ async def get_offers(current_user: Any = Depends(get_current_user)):
 @router.post("/offers", response_model=ApiResponse[Dict[str, Any]])
 async def create_offer(
     payload: OfferCreatePayload,
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     data = await _service.create_offer(payload.model_dump(), _actor(current_user))
     return ApiResponse(success=True, message="Offer created", data=data)
@@ -214,7 +215,7 @@ async def create_offer(
 async def update_offer_status(
     offer_id: str,
     payload: OfferStatusPayload,
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     try:
         data = await _service.update_offer_status(offer_id, payload.status, payload.note, _actor(current_user))
@@ -225,7 +226,7 @@ async def update_offer_status(
 
 # ── Onboarding Checklist ──────────────────────────────────────────────────────
 @router.get("/onboarding", response_model=ApiResponse[List[Dict[str, Any]]])
-async def get_onboarding(current_user: Any = Depends(get_current_user)):
+async def get_onboarding(current_user: Any = Depends(get_current_active_user)):
     data = await _service.get_onboarding_list()
     return ApiResponse(success=True, message="Onboarding checklists retrieved", data=data)
 
@@ -234,7 +235,7 @@ async def get_onboarding(current_user: Any = Depends(get_current_user)):
 async def update_onboarding(
     candidate_id: str,
     payload: OnboardingUpdatePayload,
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     data = await _service.update_onboarding(candidate_id, payload.items, payload.joined, _actor(current_user))
     return ApiResponse(success=True, message="Onboarding checklist saved", data=data)
@@ -242,7 +243,7 @@ async def update_onboarding(
 
 # ── Email & WhatsApp Automation Templates ─────────────────────────────────────
 @router.get("/automation-templates", response_model=ApiResponse[List[Dict[str, Any]]])
-async def get_automation_templates(current_user: Any = Depends(get_current_user)):
+async def get_automation_templates(current_user: Any = Depends(get_current_active_user)):
     data = await _service.get_automation_templates()
     return ApiResponse(success=True, message="Automation templates retrieved", data=data)
 
@@ -251,7 +252,7 @@ async def get_automation_templates(current_user: Any = Depends(get_current_user)
 async def save_automation_template(
     template_id: str,
     payload: AutomationTemplatePayload,
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     data = await _service.save_automation_template(template_id, payload.model_dump(), _actor(current_user))
     return ApiResponse(success=True, message="Template saved", data=data)
@@ -259,7 +260,7 @@ async def save_automation_template(
 
 # ── Candidate Self-Service Status Tracking Link ───────────────────────────────
 @router.post("/candidates/{candidate_id}/tracking-link", response_model=ApiResponse[Dict[str, Any]])
-async def create_tracking_link(candidate_id: str, current_user: Any = Depends(get_current_user)):
+async def create_tracking_link(candidate_id: str, current_user: Any = Depends(get_current_active_user)):
     try:
         data = await _service.get_or_create_tracking_token(candidate_id, _actor(current_user))
         return ApiResponse(success=True, message="Tracking link ready", data=data)
@@ -284,7 +285,7 @@ async def get_audit_logs(
     end_date: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(get_current_active_user),
 ):
     data = await _service.get_audit_logs(
         user=user, action=action, start_date=start_date, end_date=end_date, search=search, limit=limit

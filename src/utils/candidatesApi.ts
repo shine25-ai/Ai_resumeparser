@@ -7,6 +7,30 @@ const URL_ = `${BASE_URL}/candidates`;
 
 const read = async <T>(res: Response): Promise<T> => (await readJson(res)) as T;
 
+export interface CandidateInterviewStatus {
+  assigned: boolean;
+  status?: string | null;
+  scheduled_at?: string | null;
+  job_title?: string | null;
+}
+
+export interface CandidateProject {
+  name?: string;
+  title?: string;
+  description?: string;
+  technologies?: string[];
+  tech_stack?: string[];
+  role?: string;
+  duration?: string;
+}
+
+export interface CandidateAiInsights {
+  personality?: Record<string, number | string>;
+  red_flags?: string[];
+  strengths?: string[];
+  upskilling?: string[];
+}
+
 export interface CandidateItem {
   id: string;
   company_id: string;
@@ -33,6 +57,11 @@ export interface CandidateItem {
   created_at: string;
   updated_at: string;
   merged_into?: string | null;
+  ai_score?: number | null;
+  interview_status?: CandidateInterviewStatus | null;
+  category?: string | null;
+  uploaded_by_name?: string | null;
+  resume_url?: string | null;
 }
 
 export interface CandidateSummaryStats {
@@ -60,6 +89,9 @@ export interface DuplicateGroup {
 }
 
 export interface Candidate360Data extends CandidateItem {
+  projects?: CandidateProject[];
+  ai_insights?: CandidateAiInsights | null;
+  category?: string | null;
   documents: {
     id: string;
     candidate_id: string;
@@ -67,6 +99,7 @@ export interface Candidate360Data extends CandidateItem {
     filename: string;
     file_path?: string;
     s3_url?: string;
+    category?: string | null;
     status: string;
     confidence?: Confidence;
     parsed_data?: Record<string, any>;
@@ -249,4 +282,38 @@ export const reprocessCandidateResume = async (id: string) => {
     method: "POST",
   });
   return read<{ success: boolean; message: string }>(res);
+};
+
+export interface ResumeZipExportParams extends CandidateQueryParams {
+  candidate_ids?: string[];
+}
+
+export const exportCandidatesZip = async (params: ResumeZipExportParams = {}) => {
+  const q = new URLSearchParams();
+  q.set("format", "zip");
+  if (params.q) q.set("search", params.q);
+  if (params.job_id) q.set("job_id", params.job_id);
+  if (params.stage && params.stage !== "All") q.set("stage", params.stage);
+  if (params.source) q.set("source", params.source);
+  if (params.location) q.set("location", params.location);
+  if (params.min_experience != null) q.set("min_experience", String(params.min_experience));
+  if (params.max_experience != null) q.set("max_experience", String(params.max_experience));
+  if (params.candidate_ids?.length) {
+    q.set("candidate_ids", params.candidate_ids.join(","));
+  }
+
+  const res = await apiFetch(`${BASE_URL}/resumes/export?${q.toString()}`);
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody?.detail || errBody?.message || "Failed to export resumes ZIP.");
+  }
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `candidate_resumes_export_${new Date().toISOString().slice(0, 10)}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  window.URL.revokeObjectURL(url);
+  document.body.removeChild(a);
 };

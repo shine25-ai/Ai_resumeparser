@@ -67,7 +67,7 @@ class TenantSettings(BaseModel):
     resume_parsing: bool = True          # AI reads uploaded resumes
     duplicate_check: bool = True         # warn about a candidate who already exists
     multi_department: bool = True        # jobs and users are grouped by department
-    calendar_scheduling: bool = False    # Google / Outlook calendar sync (calendar sync comes later)
+    calendar_scheduling: bool = True     # include .ics calendar invite attachments in interview emails
     candidate_registration: bool = False  # candidates create accounts (decision 13: email code only for now)
     data_retention_months: int = 24
 

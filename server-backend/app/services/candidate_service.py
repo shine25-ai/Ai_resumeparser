@@ -55,6 +55,104 @@ async def _follow_merges(db: Any, candidate: Optional[Dict[str, Any]]) -> Option
     return candidate
 
 
+def _format_interview_iso(inv: Dict[str, Any]) -> Optional[str]:
+    if inv.get("scheduled_at"):
+        return str(inv["scheduled_at"])
+    d = str(inv.get("scheduled_date") or "").strip()[:10]
+    t = str(inv.get("scheduled_time") or "").strip()
+    if d and t:
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %I:%M %p", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %I:%M%p"):
+            try:
+                return datetime.strptime(f"{d} {t}", fmt).isoformat()
+            except ValueError:
+                continue
+        return f"{d}T{t}"
+    if d:
+        return d
+    return str(inv.get("created_at") or "") or None
+
+
+def _best_ai_score(
+    resumes: List[Dict[str, Any]],
+    docs: List[Dict[str, Any]],
+    interviews: List[Dict[str, Any]],
+) -> Optional[float]:
+    scores: List[float] = []
+    for source in (*resumes, *docs):
+        ev = source.get("ai_evaluation") or {}
+        if isinstance(ev, dict):
+            for field in ("ai_technical_score", "overall_score", "match_score", "score"):
+                val = ev.get(field)
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and 0 <= float(val) <= 100:
+                    scores.append(float(val))
+    for iv in interviews:
+        val = iv.get("ai_score")
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and 0 <= float(val) <= 100:
+            scores.append(float(val))
+    if not scores:
+        return None
+    best = max(scores)
+    return int(best) if best.is_integer() else round(best, 1)
+
+
+def _str_list(value: Any) -> List[str]:
+    if isinstance(value, str):
+        return [x.strip() for x in value.split(",") if x.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(x).strip() for x in value if str(x or "").strip()]
+    return []
+
+
+def _extract_projects(sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    raw_projects: List[Any] = []
+    for src in sources:
+        pd = src.get("parsed_data") or {}
+        if isinstance(pd, dict) and isinstance(pd.get("projects"), list) and pd["projects"]:
+            raw_projects = pd["projects"]
+            break
+    out: List[Dict[str, Any]] = []
+    for p in raw_projects:
+        if isinstance(p, dict):
+            techs = _str_list(p.get("technologies") or p.get("tech_stack") or p.get("skills") or p.get("tools"))
+            out.append({
+                "name": str(p.get("name") or p.get("title") or p.get("project_name") or "").strip(),
+                "description": str(p.get("description") or p.get("summary") or "").strip(),
+                "technologies": techs,
+                "role": str(p.get("role") or p.get("designation") or "").strip(),
+                "duration": str(p.get("duration") or p.get("period") or p.get("dates") or "").strip(),
+            })
+        elif isinstance(p, str) and p.strip():
+            out.append({
+                "name": p.strip(),
+                "description": "",
+                "technologies": [],
+                "role": "",
+                "duration": "",
+            })
+    return out
+
+
+def _extract_ai_insights(sources: List[Dict[str, Any]]) -> Dict[str, Any]:
+    eval_data: Dict[str, Any] = {}
+    for src in sources:
+        ev = src.get("ai_evaluation") or {}
+        if isinstance(ev, dict) and ev:
+            eval_data = ev
+            break
+    raw_personality = eval_data.get("personality_analysis") or eval_data.get("personality") or {}
+    personality: Dict[str, Any] = {}
+    if isinstance(raw_personality, dict):
+        for k, v in raw_personality.items():
+            if k and isinstance(v, (int, float)) and not isinstance(v, bool):
+                personality[str(k)] = v
+    return {
+        "personality": personality,
+        "red_flags": _str_list(eval_data.get("resume_red_flags") or eval_data.get("red_flags")),
+        "strengths": _str_list(eval_data.get("strengths") or eval_data.get("key_strengths")),
+        "upskilling": _str_list(eval_data.get("recommended_upskilling") or eval_data.get("upskilling")),
+    }
+
+
 async def link_resume_to_candidate(
     db: Any,
     resume_id: str,
@@ -141,11 +239,13 @@ async def link_resume_to_candidate(
             updated_at=now,
         ).to_dict()
         if norm_ph and len(norm_ph) >= 7:
-            same_phone = await db[CANDIDATES_COLLECTION].find(
-                {"normalized_phone": norm_ph, "merged_into": None}, {"_id": 0, "id": 1}
-            ).to_list(length=10)
-            if same_phone:
-                doc["possible_duplicate_of"] = [c["id"] for c in same_phone]
+            from app.services.branding_service import get_company_setting
+            if await get_company_setting(db, "duplicate_check", default=True, company_id=company_id):
+                same_phone = await db[CANDIDATES_COLLECTION].find(
+                    {"normalized_phone": norm_ph, "merged_into": None}, {"_id": 0, "id": 1}
+                ).to_list(length=10)
+                if same_phone:
+                    doc["possible_duplicate_of"] = [c["id"] for c in same_phone]
         await db[CANDIDATES_COLLECTION].insert_one(doc)
 
     await db[CANDIDATE_DOCUMENTS_COLLECTION].update_one(
@@ -218,15 +318,22 @@ class CandidateService:
         sort_by: str = "latest",
         page: int = 1,
         limit: int = 25,
+        user: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         query: Dict[str, Any] = {
             "$or": [{"merged_into": None}, {"merged_into": {"$exists": False}}, {"merged_into": ""}]
         }
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.db, user)
+            cf = scope.candidate_filter()
+            if cf:
+                query["$and"] = [cf]
 
         # Candidate text search (name, email, phone, skill)
         if q and q.strip():
             rx = {"$regex": re.escape(q.strip()), "$options": "i"}
-            query["$and"] = [
+            query.setdefault("$and", []).append(
                 {
                     "$or": [
                         {"full_name": rx},
@@ -237,7 +344,7 @@ class CandidateService:
                         {"current_role": rx},
                     ]
                 }
-            ]
+            )
 
         if source:
             query["source"] = source
@@ -323,23 +430,109 @@ class CandidateService:
         )
 
         candidate_ids = [r["id"] for r in rows]
-        candidate_emails = [r.get("normalized_email") or normalize_email(r.get("email")) for r in rows]
-
-        # Fetch applications for candidates to attach active jobs/stages
-        apps_cursor = self.applications.find(
-            {"$or": [{"candidate_id": {"$in": candidate_ids}}, {"applicant_email": {"$in": candidate_emails}}]},
-            {"_id": 0, "id": 1, "candidate_id": 1, "applicant_email": 1, "opening_id": 1, "opening_title": 1, "stage": 1, "submitted_at": 1},
-        ).sort("submitted_at", -1)
-        all_apps = await apps_cursor.to_list(length=1000)
+        candidate_emails = [e for e in (r.get("normalized_email") or normalize_email(r.get("email")) for r in rows) if e]
+        cnd_codes = [str(r["candidate_id_display"]) for r in rows if r.get("candidate_id_display")]
 
         apps_by_cand: Dict[str, List[Dict[str, Any]]] = {}
-        for a in all_apps:
-            cid = a.get("candidate_id")
-            em = normalize_email(a.get("applicant_email"))
-            if cid:
-                apps_by_cand.setdefault(cid, []).append(a)
-            if em:
-                apps_by_cand.setdefault(em, []).append(a)
+        docs_by_cand: Dict[str, List[Dict[str, Any]]] = {}
+        resumes_by_cand: Dict[str, List[Dict[str, Any]]] = {}
+        invs_by_cand: Dict[str, List[Dict[str, Any]]] = {}
+
+        if candidate_ids:
+            # Batch-fetch applications, documents, resumes, and interviews for this page (no query per row)
+            app_or: List[Dict[str, Any]] = [{"candidate_id": {"$in": candidate_ids}}]
+            if candidate_emails:
+                app_or.append({"applicant_email": {"$in": candidate_emails}})
+            all_apps = await self.applications.find(
+                {"$or": app_or},
+                {"_id": 0, "id": 1, "candidate_id": 1, "applicant_email": 1, "opening_id": 1, "opening_title": 1, "stage": 1, "submitted_at": 1},
+            ).sort("submitted_at", -1).to_list(length=1000)
+
+            for a in all_apps:
+                cid = a.get("candidate_id")
+                em = normalize_email(a.get("applicant_email"))
+                if cid:
+                    apps_by_cand.setdefault(cid, []).append(a)
+                if em:
+                    apps_by_cand.setdefault(em, []).append(a)
+
+            page_docs = await self.documents.find(
+                {"candidate_id": {"$in": candidate_ids}},
+                {"_id": 0, "id": 1, "candidate_id": 1, "s3_url": 1, "uploaded_by": 1, "ai_evaluation": 1, "upload_date": 1, "created_at": 1},
+            ).sort("upload_date", -1).to_list(length=max(len(candidate_ids) * 5, 100))
+            for d in page_docs:
+                if d.get("candidate_id"):
+                    docs_by_cand.setdefault(str(d["candidate_id"]), []).append(d)
+
+            doc_ids = [str(d["id"]) for d in page_docs if d.get("id")]
+            resume_or: List[Dict[str, Any]] = [{"candidate_ref": {"$in": candidate_ids}}]
+            if doc_ids:
+                resume_or.append({"id": {"$in": doc_ids}})
+            if cnd_codes:
+                resume_or.append({"candidate_id": {"$in": cnd_codes}})
+            if candidate_emails:
+                resume_or.append({"applicant_email": {"$in": candidate_emails}})
+
+            page_resumes = await self.db[RESUMES_COLLECTION].find(
+                {"$or": resume_or},
+                {
+                    "_id": 0, "id": 1, "candidate_id": 1, "candidate_ref": 1, "category": 1,
+                    "uploaded_by_name": 1, "s3_url": 1, "ai_evaluation": 1,
+                    "applicant_email": 1, "upload_date": 1, "created_at": 1,
+                },
+            ).sort("upload_date", -1).to_list(length=max(len(candidate_ids) * 5, 100))
+
+            cand_id_by_key: Dict[str, str] = {}
+            for r in rows:
+                cid = str(r["id"])
+                cand_id_by_key[cid] = cid
+                if r.get("candidate_id_display"):
+                    cand_id_by_key[str(r["candidate_id_display"])] = cid
+                em = r.get("normalized_email") or normalize_email(r.get("email"))
+                if em:
+                    cand_id_by_key[em] = cid
+            for d in page_docs:
+                if d.get("id") and d.get("candidate_id"):
+                    cand_id_by_key[str(d["id"])] = str(d["candidate_id"])
+
+            for res in page_resumes:
+                owner = (
+                    cand_id_by_key.get(str(res.get("candidate_ref") or ""))
+                    or cand_id_by_key.get(str(res.get("candidate_id") or ""))
+                    or cand_id_by_key.get(str(res.get("id") or ""))
+                    or cand_id_by_key.get(normalize_email(res.get("applicant_email")))
+                )
+                if owner:
+                    resumes_by_cand.setdefault(owner, []).append(res)
+                    if res.get("id"):
+                        cand_id_by_key.setdefault(str(res["id"]), owner)
+                    if res.get("candidate_id"):
+                        cand_id_by_key.setdefault(str(res["candidate_id"]), owner)
+
+            all_lookup_keys = list(set(cand_id_by_key.keys()))
+            inv_or: List[Dict[str, Any]] = [
+                {"candidate_id": {"$in": all_lookup_keys}},
+                {"resume_id": {"$in": all_lookup_keys}},
+            ]
+            if candidate_emails:
+                inv_or.append({"candidate_email": {"$in": candidate_emails}})
+            page_interviews = await self.interviews.find(
+                {"$or": inv_or},
+                {
+                    "_id": 0, "id": 1, "candidate_id": 1, "resume_id": 1, "candidate_email": 1,
+                    "status": 1, "scheduled_date": 1, "scheduled_time": 1, "scheduled_at": 1,
+                    "job_title": 1, "ai_score": 1, "created_at": 1,
+                },
+            ).to_list(length=max(len(candidate_ids) * 10, 200))
+
+            for iv in page_interviews:
+                owner = (
+                    cand_id_by_key.get(str(iv.get("candidate_id") or ""))
+                    or cand_id_by_key.get(str(iv.get("resume_id") or ""))
+                    or cand_id_by_key.get(normalize_email(iv.get("candidate_email")))
+                )
+                if owner:
+                    invs_by_cand.setdefault(owner, []).append(iv)
 
         items = []
         for r in rows:
@@ -356,6 +549,45 @@ class CandidateService:
             c["applications"] = unique_apps
             c["latest_application"] = latest_app
             c["stage"] = latest_app.get("stage", "APPLIED") if latest_app else "SOURCED"
+
+            c_docs = docs_by_cand.get(c["id"], [])
+            c_resumes = resumes_by_cand.get(c["id"], [])
+            c_invs = invs_by_cand.get(c["id"], [])
+
+            latest_res = c_resumes[0] if c_resumes else {}
+            latest_doc = c_docs[0] if c_docs else {}
+
+            non_cancelled = [
+                iv for iv in c_invs
+                if str(iv.get("status") or "").strip().upper() != "CANCELLED"
+            ]
+            non_cancelled.sort(
+                key=lambda iv: (
+                    str(iv.get("scheduled_date") or ""),
+                    str(iv.get("scheduled_time") or ""),
+                    str(iv.get("created_at") or ""),
+                ),
+                reverse=True,
+            )
+            latest_inv = non_cancelled[0] if non_cancelled else None
+            c["interview_status"] = (
+                {
+                    "assigned": True,
+                    "status": latest_inv.get("status") or None,
+                    "scheduled_at": _format_interview_iso(latest_inv),
+                    "job_title": latest_inv.get("job_title") or None,
+                }
+                if latest_inv
+                else {"assigned": False, "status": None, "scheduled_at": None, "job_title": None}
+            )
+            c["ai_score"] = _best_ai_score(c_resumes, c_docs, c_invs)
+            c["category"] = (str(c.get("category") or latest_res.get("category") or "").strip()) or None
+            c["uploaded_by_name"] = (
+                str(latest_res.get("uploaded_by_name") or latest_doc.get("uploaded_by") or "").strip()
+            ) or None
+            # The stored URL is returned as is: the file-links middleware turns bucket URLs into signed app links,
+            # the same way it does for Candidate 360 documents.
+            c["resume_url"] = latest_res.get("s3_url") or latest_doc.get("s3_url") or None
             items.append(c)
 
         return {
@@ -368,23 +600,35 @@ class CandidateService:
 
     # ── 2. Summary stats ──────────────────────────────────────────────────────
 
-    async def get_summary_stats(self) -> Dict[str, Any]:
+    async def get_summary_stats(self, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         base_filter: Dict[str, Any] = {
             "$or": [{"merged_into": None}, {"merged_into": {"$exists": False}}, {"merged_into": ""}]
         }
+        app_scope_filter: Optional[Dict[str, Any]] = None
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.db, user)
+            cf = scope.candidate_filter()
+            if cf:
+                base_filter = {"$and": [base_filter, cf]}
+            app_scope_filter = scope.application_filter()
+
         total_candidates = await self.candidates.count_documents(base_filter)
 
         # Count active in pipeline (not HIRED / REJECTED)
-        hired_apps = await self.applications.find({"stage": {"$in": ["HIRED", "Hired"]}}, {"candidate_id": 1, "applicant_email": 1}).to_list(length=5000)
+        hired_q: Dict[str, Any] = {"stage": {"$in": ["HIRED", "Hired"]}}
+        active_q: Dict[str, Any] = {"stage": {"$nin": ["HIRED", "Hired", "REJECTED", "Rejected", "CLOSED", "Closed"]}}
+        if app_scope_filter:
+            hired_q = {"$and": [hired_q, app_scope_filter]}
+            active_q = {"$and": [active_q, app_scope_filter]}
+
+        hired_apps = await self.applications.find(hired_q, {"candidate_id": 1, "applicant_email": 1}).to_list(length=5000)
         hired_cands = {a.get("candidate_id") or normalize_email(a.get("applicant_email")) for a in hired_apps}
 
-        active_apps = await self.applications.find(
-            {"stage": {"$nin": ["HIRED", "Hired", "REJECTED", "Rejected", "CLOSED", "Closed"]}},
-            {"candidate_id": 1, "applicant_email": 1},
-        ).to_list(length=5000)
+        active_apps = await self.applications.find(active_q, {"candidate_id": 1, "applicant_email": 1}).to_list(length=5000)
         active_cands = {a.get("candidate_id") or normalize_email(a.get("applicant_email")) for a in active_apps}
 
-        duplicates = await self.get_duplicates()
+        duplicates = await self.get_duplicates(user=user)
 
         return {
             "total_candidates": total_candidates,
@@ -415,8 +659,17 @@ class CandidateService:
             return await link_resume_to_candidate(self.db, resume["id"]) or any_id
         return any_id
 
-    async def get(self, candidate_id: str) -> Dict[str, Any]:
+    async def _require_in_scope(self, candidate_id: str, user: Optional[Dict[str, Any]]) -> None:
+        if not user:
+            return
+        from app.core.dependencies import resolve_user_data_scope
+        scope = await resolve_user_data_scope(self.db, user)
+        if scope.scoped and not scope.allows_candidate(candidate_id):
+            raise NotFoundError("Candidate not found.")
+
+    async def get(self, candidate_id: str, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         candidate_id = await self.resolve_id(candidate_id)
+        await self._require_in_scope(candidate_id, user)
         c = await self.candidates.find_one({"id": candidate_id}, {"_id": 0})
         if not c:
             raise NotFoundError("Candidate not found.")
@@ -476,6 +729,21 @@ class CandidateService:
         # Notes (stored in candidate document)
         notes = list(cand.get("notes") or [])
 
+        # Fetch linked resume metadata (for category / parsed projects / ai_evaluation)
+        resume_lookup_or: List[Dict[str, Any]] = [{"candidate_ref": candidate_id}]
+        if resume_ids:
+            resume_lookup_or.append({"id": {"$in": resume_ids}})
+        if norm_email:
+            resume_lookup_or.append({"applicant_email": norm_email})
+        linked_resumes = await self.db[RESUMES_COLLECTION].find(
+            {"$or": resume_lookup_or}, {"_id": 0, "id": 1, "category": 1, "parsed_data": 1, "ai_evaluation": 1, "upload_date": 1}
+        ).sort("upload_date", -1).to_list(length=20)
+
+        insight_sources = [*docs, *linked_resumes]
+        resolved_category = (
+            str(cand.get("category") or next((r.get("category") for r in linked_resumes if r.get("category")), "") or "").strip()
+        ) or None
+
         return {
             **cand,
             "documents": docs,
@@ -483,12 +751,16 @@ class CandidateService:
             "interviews": interviews,
             "notes": notes,
             "activity": logs,
+            "projects": _extract_projects(insight_sources),
+            "ai_insights": _extract_ai_insights(insight_sources),
+            "category": resolved_category,
         }
 
     # ── 4. Updates, Tags, Notes ──────────────────────────────────────────────
 
     async def update(self, candidate_id: str, payload: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
         candidate_id = await self.resolve_id(candidate_id)
+        await self._require_in_scope(candidate_id, user)
         existing = await self.candidates.find_one({"id": candidate_id})
         if not existing:
             raise NotFoundError("Candidate not found.")
@@ -534,13 +806,24 @@ class CandidateService:
                 resume_sync["parsed_data.total_experience_years"] = updates["total_experience_years"]
             if "skills" in updates:
                 resume_sync["parsed_data.primary_skills"] = updates["skills"]
+                resume_sync["parsed_data.skills"] = updates["skills"]
             if resume_sync:
+                resume_or: List[Dict[str, Any]] = [
+                    {"candidate_ref": candidate_id},
+                    {"candidate_id": candidate_id},
+                ]
+                if existing.get("email"):
+                    resume_or.append({"applicant_email": existing.get("email")})
                 await self.db[RESUMES_COLLECTION].update_many(
-                    {"$or": [{"candidate_id": candidate_id}, {"applicant_email": existing.get("email")}]},
+                    {"$or": resume_or},
                     {"$set": resume_sync},
                 )
         except Exception:
             pass
+
+        if updates.keys() & {"skills", "total_experience_years", "current_role"}:
+            from app.services.skill_intelligence_service import recalculate_skills_for
+            await recalculate_skills_for(self.db, candidate_id)
 
         await record_audit(
             db=self.db,
@@ -556,6 +839,7 @@ class CandidateService:
 
     async def update_tags(self, candidate_id: str, tags: List[str], user: Dict[str, Any]) -> Dict[str, Any]:
         candidate_id = await self.resolve_id(candidate_id)
+        await self._require_in_scope(candidate_id, user)
         existing = await self.candidates.find_one({"id": candidate_id})
         if not existing:
             raise NotFoundError("Candidate not found.")
@@ -585,6 +869,7 @@ class CandidateService:
         if not text or not text.strip():
             raise BadRequestError("Note text cannot be empty.")
         candidate_id = await self.resolve_id(candidate_id)
+        await self._require_in_scope(candidate_id, user)
 
         existing = await self.candidates.find_one({"id": candidate_id})
         if not existing:
@@ -626,6 +911,7 @@ class CandidateService:
 
     async def remove_note(self, candidate_id: str, note_id: str, user: Dict[str, Any]) -> None:
         candidate_id = await self.resolve_id(candidate_id)
+        await self._require_in_scope(candidate_id, user)
         existing = await self.candidates.find_one({"id": candidate_id})
         if not existing:
             raise NotFoundError("Candidate not found.")
@@ -652,9 +938,15 @@ class CandidateService:
 
     # ── 5. Duplicate Detection & Merge ────────────────────────────────────────
 
-    async def get_duplicates(self) -> List[Dict[str, Any]]:
+    async def get_duplicates(self, user: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         # Find active non-merged candidates
-        query = {"$or": [{"merged_into": None}, {"merged_into": {"$exists": False}}, {"merged_into": ""}]}
+        query: Dict[str, Any] = {"$or": [{"merged_into": None}, {"merged_into": {"$exists": False}}, {"merged_into": ""}]}
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.db, user)
+            cf = scope.candidate_filter()
+            if cf:
+                query = {"$and": [query, cf]}
         cands = await self.candidates.find(query, {"_id": 0}).sort("created_at", -1).to_list(length=5000)
 
         by_email: Dict[str, List[Dict[str, Any]]] = {}
@@ -706,6 +998,8 @@ class CandidateService:
         if primary_id == secondary_id:
             raise BadRequestError("Primary and secondary candidate IDs must be different.")
 
+        await self._require_in_scope(primary_id, user)
+        await self._require_in_scope(secondary_id, user)
         primary = await self.candidates.find_one({"id": primary_id})
         secondary = await self.candidates.find_one({"id": secondary_id})
 
@@ -784,6 +1078,9 @@ class CandidateService:
             {"$set": {"candidate_ref": primary_id, "updated_at": now}},
         )
 
+        from app.services.skill_intelligence_service import recalculate_skills_for
+        await recalculate_skills_for(self.db, primary_id)
+
         await record_audit(
             db=self.db,
             actor=user,
@@ -813,6 +1110,13 @@ class CandidateService:
     ) -> Dict[str, Any]:
         if not candidate_ids:
             return {"updated": 0}
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.db, user)
+            if scope.scoped:
+                candidate_ids = [cid for cid in candidate_ids if scope.allows_candidate(cid)]
+                if not candidate_ids:
+                    return {"action": action.strip().lower(), "updated": 0}
 
         now = utc_now().isoformat()
         act = action.strip().lower()
@@ -877,9 +1181,15 @@ class CandidateService:
         user: Optional[Dict[str, Any]] = None,
     ) -> str:
         if candidate_ids and isinstance(candidate_ids, list):
-            query_filter = {"id": {"$in": candidate_ids}, "$or": [{"merged_into": None}, {"merged_into": {"$exists": False}}, {"merged_into": ""}]}
+            ids = candidate_ids
+            if user:
+                from app.core.dependencies import resolve_user_data_scope
+                scope = await resolve_user_data_scope(self.db, user)
+                if scope.scoped:
+                    ids = [cid for cid in ids if scope.allows_candidate(cid)]
+            query_filter = {"id": {"$in": ids}, "$or": [{"merged_into": None}, {"merged_into": {"$exists": False}}, {"merged_into": ""}]}
             cursor = self.candidates.find(query_filter).sort("created_at", -1)
-            docs = await cursor.to_list(length=len(candidate_ids))
+            docs = await cursor.to_list(length=max(len(ids), 1))
             items = [with_candidate_defaults(d) for d in docs]
         else:
             # Fetch up to 5,000 matching candidates
@@ -895,6 +1205,7 @@ class CandidateService:
                 owner_id=owner_id,
                 page=1,
                 limit=5000,
+                user=user,
             )
             items = data["items"]
 

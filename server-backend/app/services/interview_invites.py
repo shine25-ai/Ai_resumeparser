@@ -70,7 +70,13 @@ def _subject_and_heading(kind: str, interview: Dict[str, Any]) -> tuple:
     return f"Interview invitation: {who}", "You are invited to an interview"
 
 
-def _body_html(kind: str, interview: Dict[str, Any], heading: str, reason: Optional[str]) -> str:
+def _body_html(
+    kind: str,
+    interview: Dict[str, Any],
+    heading: str,
+    reason: Optional[str],
+    include_ics: bool = True,
+) -> str:
     esc = html_lib.escape
     rows = [
         ("Candidate", interview.get("candidate_name", "")),
@@ -93,7 +99,8 @@ def _body_html(kind: str, interview: Dict[str, Any], heading: str, reason: Optio
     if kind == KIND_CANCEL:
         intro = f"<p>Hello,</p><p>{esc(heading)}. Please remove it from your calendar.</p>"
     reason_html = f"<p><b>Reason:</b> {esc(reason)}</p>" if reason else ""
-    return f'{intro}<table style="border-collapse:collapse;">{table}</table>{reason_html}<p>The calendar invite is attached.</p>'
+    attach_note = "<p>The calendar invite is attached.</p>" if include_ics else ""
+    return f'{intro}<table style="border-collapse:collapse;">{table}</table>{reason_html}{attach_note}'
 
 
 def _deliver(config: Any, msg: EmailMessage) -> None:
@@ -142,9 +149,17 @@ class InterviewInviteService:
         except (ValueError, KeyError) as exc:
             return {"sent": False, "reason": f"invalid schedule: {exc}"}
 
+        from app.services.branding_service import get_company_setting
+
         ctx = await email_context(self.db)
         is_reminder = kind in REMINDER_KINDS
-        ics = "" if is_reminder else build_ics(
+        calendar_enabled = bool(
+            await get_company_setting(
+                self.db, "calendar_scheduling", default=True, company_id=interview.get("company_id")
+            )
+        )
+        attach_ics = calendar_enabled and not is_reminder
+        ics = "" if not attach_ics else build_ics(
             uid=f"{interview_id}@hirelogics",
             start_utc=start,
             end_utc=end,
@@ -165,10 +180,10 @@ class InterviewInviteService:
         msg["To"] = ", ".join(recipients)
         msg.set_content("Please open this email in an HTML-capable client to see the details.")
         msg.add_alternative(
-            branded_html(ctx or dict(DEFAULT_CONTEXT), _body_html(kind, interview, heading, reason)),
+            branded_html(ctx or dict(DEFAULT_CONTEXT), _body_html(kind, interview, heading, reason, include_ics=attach_ics)),
             subtype="html",
         )
-        if not is_reminder:
+        if attach_ics:
             # The calendar part lets Gmail and Outlook act on the invite directly; the attachment covers the rest.
             msg.add_alternative(ics, subtype="calendar", params={"method": _ics_method(kind)})
             msg.add_attachment(

@@ -150,6 +150,9 @@ export const apiFetch = async (input: string, init: RequestInit = {}): Promise<R
   const token = localStorage.getItem("access_token");
   const headers = new Headers(init.headers || {});
   if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+  // A JSON.stringify body is sent as text/plain unless told otherwise, which the API rejects (422).
+  // FormData and Blob bodies are left alone so the browser sets their type.
+  if (typeof init.body === "string" && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const response = await fetch(input, { ...init, headers });
   if (response.status === 401) notifySessionExpired();
   return response;

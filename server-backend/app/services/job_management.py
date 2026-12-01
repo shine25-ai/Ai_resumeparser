@@ -262,7 +262,12 @@ class JobManagementService:
         n = await get_next_sequence(self.db, f"job_code:{company_id}")
         return f"JOB-{n:04d}"
 
-    async def _get(self, job_id: str) -> Dict[str, Any]:
+    async def _get(self, job_id: str, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.db, user)
+            if scope.scoped and not scope.allows_job(job_id):
+                raise NotFoundError("Job opening not found.")
         job = await self.jobs.find_one({"id": job_id})
         if not job:
             raise NotFoundError("Job opening not found.")
@@ -270,8 +275,14 @@ class JobManagementService:
 
     # ── Read ─────────────────────────────────────────────────────────────────
 
-    async def list(self, include_archived: bool = False) -> List[Dict[str, Any]]:
+    async def list(self, include_archived: bool = False, user: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         query: Dict[str, Any] = {} if include_archived else {"status": {"$ne": JOB_STATUS_ARCHIVED}}
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.db, user)
+            jf = scope.job_filter()
+            if jf:
+                query = {"$and": [query, jf]} if query else jf
         jobs = await self.jobs.find(query, {"_id": 0}).sort("created_at", -1).to_list(length=1000)
         company = await self._company()
         stats = await self._progress([j["id"] for j in jobs])
@@ -287,22 +298,36 @@ class JobManagementService:
             out.append(item)
         return out
 
-    async def get(self, job_id: str) -> Dict[str, Any]:
-        job = with_job_defaults(await self._get(job_id))
+    async def get(self, job_id: str, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        job = with_job_defaults(await self._get(job_id, user=user))
         job.update((await self._progress([job_id])).get(job_id, {"applications_count": 0, "interviews_count": 0, "selected_count": 0}))
         job["accepting"] = is_accepting(job)
         return job
 
-    async def stats(self) -> Dict[str, Any]:
+    async def stats(self, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Summary cards on the job list (Screen 5): jobs per status and applications in all."""
-        jobs = await self.jobs.find({}, {"_id": 0, "id": 1, "status": 1}).to_list(length=None)
+        job_query: Dict[str, Any] = {}
+        app_query: Dict[str, Any] = {}
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.db, user)
+            jf = scope.job_filter()
+            af = scope.application_filter()
+            if jf:
+                job_query = jf
+            if af:
+                app_query = af
+        jobs = await self.jobs.find(job_query, {"_id": 0, "id": 1, "status": 1}).to_list(length=None)
         by_status = {st: 0 for st in JOB_STATUS_LABELS}
         for j in jobs:
             by_status[j.get("status") or JOB_STATUS_OPEN] = by_status.get(j.get("status") or JOB_STATUS_OPEN, 0) + 1
-        applications = await self.db[JOB_APPLICATIONS_COLLECTION].count_documents({})
+        applications = await self.db[JOB_APPLICATIONS_COLLECTION].count_documents(app_query)
         # Phase 7 (SRS 4.11): Average time-to-hire in days across hired applications
+        hired_query: Dict[str, Any] = {"hired_at": {"$ne": None}}
+        if app_query:
+            hired_query = {"$and": [hired_query, app_query]}
         hired_apps = await self.db[JOB_APPLICATIONS_COLLECTION].find(
-            {"hired_at": {"$ne": None}}, {"_id": 0, "applied_at": 1, "created_at": 1, "hired_at": 1}
+            hired_query, {"_id": 0, "applied_at": 1, "created_at": 1, "hired_at": 1}
         ).to_list(length=None)
         dwell_days = []
         for ha in hired_apps:
@@ -323,8 +348,8 @@ class JobManagementService:
             "avg_days_to_hire": avg_days_to_hire,
         }
 
-    async def export_csv(self, include_archived: bool = False) -> str:
-        jobs = await self.list(include_archived=include_archived)
+    async def export_csv(self, include_archived: bool = False, user: Optional[Dict[str, Any]] = None) -> str:
+        jobs = await self.list(include_archived=include_archived, user=user)
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(CSV_COLUMNS + ["Code", "Status", "Applications", "Interviews", "Selected", "Created"])
@@ -420,7 +445,7 @@ class JobManagementService:
         return await self.get(doc["id"])
 
     async def update(self, job_id: str, data: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
-        job = await self._get(job_id)
+        job = await self._get(job_id, user=user)
         if job.get("status") == JOB_STATUS_ARCHIVED:
             raise BadRequestError("Restore this job before editing it.")
         changes = clean_job(data, partial=True)
@@ -434,10 +459,10 @@ class JobManagementService:
             if not action:
                 raise BadRequestError("Use the job actions to change its status.")
             return await self.act(job_id, action, user)
-        return await self.get(job_id)
+        return await self.get(job_id, user=user)
 
     async def duplicate(self, job_id: str, user: Dict[str, Any]) -> Dict[str, Any]:
-        job = with_job_defaults(await self._get(job_id))
+        job = with_job_defaults(await self._get(job_id, user=user))
         keep = {k: job[k] for k in JobOpeningDocument.model_fields if k in job}
         for k in ("id", "code", "status", "status_history", "created_at", "updated_at", "published_at", "closed_at", "created_by"):
             keep.pop(k, None)
@@ -449,7 +474,7 @@ class JobManagementService:
     async def act(self, job_id: str, action: str, user: Dict[str, Any], note: str = "") -> Dict[str, Any]:
         if action not in TRANSITIONS:
             raise BadRequestError(f"Unknown action '{action}'.")
-        job = await self._get(job_id)
+        job = await self._get(job_id, user=user)
         allowed_from, target, permission = TRANSITIONS[action]
 
         # Publishing goes through approval when the company asks for it, unless this person may approve.

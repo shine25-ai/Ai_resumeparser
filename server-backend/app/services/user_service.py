@@ -95,6 +95,7 @@ class UserService:
             role=payload.role or "user",
             is_active=payload.is_active,
             department=(payload.department or "").strip(),
+            phone=(payload.phone or "").strip(),
         )
 
         created = await self.user_repo.create(user_doc.to_dict())

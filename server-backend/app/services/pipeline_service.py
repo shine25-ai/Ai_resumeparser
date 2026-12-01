@@ -28,6 +28,7 @@ from app.utils.constants import (
 )
 from app.utils.helpers import generate_uuid, utc_now
 from app.services.audit_service import record_audit
+from app.core.exceptions import NotFoundError
 from app.core.tenant import current_company_id
 from app.utils.hiring_stage import verdict_of, stage_of
 from app.services.dashboard_service import DashboardService
@@ -88,7 +89,9 @@ class PipelineService:
 
     # ── Workflow Configuration ──────────────────────────────────────────────
 
-    async def get_workflow(self, job_id: Optional[str] = None) -> Dict[str, Any]:
+    async def get_workflow(
+        self, job_id: Optional[str] = None, user: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         """
         Fetch the active workflow for a job opening or the company default.
         Returns the company workflow or standard 8-stage template if none has been saved.
@@ -96,6 +99,11 @@ class PipelineService:
         """
         # 1. If job_id provided, look for job-specific workflow override
         if job_id and job_id != "all":
+            if user:
+                from app.core.dependencies import resolve_user_data_scope
+                scope = await resolve_user_data_scope(self.db, user)
+                if scope.scoped and not scope.allows_job(job_id):
+                    raise NotFoundError("Job opening not found.")
             job_wf = await self.db[WORKFLOWS_COLLECTION].find_one(
                 {"$or": [{"job_id": job_id}, {"job_opening_id": job_id}]}
             )
@@ -285,6 +293,11 @@ class PipelineService:
         Supports moving candidates synthesized from resumes by automatically creating
         an official job_applications record.
         """
+        from app.core.dependencies import resolve_user_data_scope
+        scope = await resolve_user_data_scope(self.db, user)
+        if scope.scoped and not scope.allows_application(application_id):
+            raise NotFoundError("Application not found.")
+
         app = await self.db[JOB_APPLICATIONS_COLLECTION].find_one({"id": application_id})
         if not app:
             raise ValueError(f"Application '{application_id}' not found.")
@@ -583,8 +596,15 @@ class PipelineService:
             "errors": errors,
         }
 
-    async def get_application_history(self, application_id: str) -> List[Dict[str, Any]]:
+    async def get_application_history(
+        self, application_id: str, user: Optional[Dict[str, Any]] = None
+    ) -> List[Dict[str, Any]]:
         """Fetch full stage transition audit timeline for an application."""
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.db, user)
+            if scope.scoped and not scope.allows_application(application_id):
+                raise NotFoundError("Application not found.")
         history = await self.db[APPLICATION_HISTORY_COLLECTION].find(
             {"application_id": application_id}
         ).sort("at", 1).to_list(length=None)
@@ -618,6 +638,11 @@ class PipelineService:
         - Stage-to-stage funnel conversion % and average days in stage
         - Limits cards to real applications with a cap to prevent massive queries
         """
+        from app.core.dependencies import resolve_user_data_scope
+        scope = await resolve_user_data_scope(self.db, user)
+        if scope.scoped and job_id and job_id != "all" and not scope.allows_job(job_id):
+            raise NotFoundError("Job opening not found.")
+
         workflow = await self.get_workflow(job_id)
         stages = workflow.get("stages", [])
         stage_ids = [s["id"] for s in stages]
@@ -625,6 +650,9 @@ class PipelineService:
 
         # Build application query
         and_conditions: List[Dict[str, Any]] = []
+        af = scope.application_filter()
+        if af:
+            and_conditions.append(af)
 
         if job_id and job_id != "all":
             and_conditions.append({"$or": [{"opening_id": job_id}, {"job_id": job_id}]})
@@ -1011,7 +1039,7 @@ class PipelineService:
         # Vacancies Progress for selected job
         target_vacancies = 15
         job_title_label = "All Positions"
-        if job_id and job_id != "all":
+        if job_id and job_id != "all" and scope.allows_job(job_id):
             job_doc = await self.db[JOB_OPENINGS_COLLECTION].find_one({"id": job_id})
             if job_doc:
                 target_vacancies = job_doc.get("vacancies") or job_doc.get("target_vacancies") or 15

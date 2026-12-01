@@ -49,15 +49,22 @@ async def list_applications(
     page: int = Query(1, ge=1),
     limit: int = Query(25, ge=1, le=100),
     stage: str = Query("", max_length=64, description="Pipeline stage id, e.g. screening"),
-    _user: dict = Depends(get_current_active_user),
+    user: dict = Depends(get_current_active_user),
     service: ApplicationService = Depends(get_service),
 ):
-    return success_response(data=await service.list(job_id, review, q, page, limit, stage), message="Applications retrieved.")
+    return success_response(
+        data=await service.list(job_id, review, q, page, limit, stage, user=user),
+        message="Applications retrieved.",
+    )
 
 
 @router.get("/{application_id}", summary="One application: entered details, AI-read details, consent and history")
-async def get_application(application_id: str, _user: dict = Depends(get_current_active_user), service: ApplicationService = Depends(get_service)):
-    return success_response(data=await service.get(application_id), message="Application retrieved.")
+async def get_application(
+    application_id: str,
+    user: dict = Depends(get_current_active_user),
+    service: ApplicationService = Depends(get_service),
+):
+    return success_response(data=await service.get(application_id, user=user), message="Application retrieved.")
 
 
 @router.post("/{application_id}/review", summary="Mark the application reviewed (or back to pending)")

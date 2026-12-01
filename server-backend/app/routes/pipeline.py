@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.core.database import get_database
 from app.core.dependencies import get_current_active_user, require_access
+from app.core.exceptions import AppException
 from app.services.pipeline_service import PipelineService
 from app.utils.response import success_response
 
@@ -57,9 +58,9 @@ class WorkflowSaveBody(BaseModel):
 async def get_workflow(
     job_id: Optional[str] = Query(None, description="Optional job opening ID for override"),
     service: PipelineService = Depends(get_pipeline_service),
-    _user: dict = Depends(get_current_active_user),
+    user: dict = Depends(get_current_active_user),
 ):
-    workflow = await service.get_workflow(job_id)
+    workflow = await service.get_workflow(job_id, user=user)
     return success_response(data=workflow, message="Workflow retrieved successfully.")
 
 
@@ -140,6 +141,8 @@ async def move_stage(
             comment=body.comment,
         )
         return success_response(data=updated, message="Candidate stage moved successfully.")
+    except AppException:
+        raise
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
     except Exception as e:
@@ -166,7 +169,7 @@ async def bulk_move_stage(
 async def get_application_history(
     application_id: str,
     service: PipelineService = Depends(get_pipeline_service),
-    _user: dict = Depends(get_current_active_user),
+    user: dict = Depends(get_current_active_user),
 ):
-    history = await service.get_application_history(application_id)
+    history = await service.get_application_history(application_id, user=user)
     return success_response(data=history, message="Application history retrieved successfully.")
