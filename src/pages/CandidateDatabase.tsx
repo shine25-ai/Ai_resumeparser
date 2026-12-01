@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowRight,
+  Calendar,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
+  Edit3,
   Eye,
+  FileArchive,
+  FileText,
   Filter,
   Layers,
   Mail,
@@ -24,10 +28,14 @@ import {
 } from "lucide-react";
 
 import { StatCard } from "../components/companies/companyForm";
+import { CandidateEditModal } from "../components/CandidateEditModal";
+import CandidateAiScoreBadge from "../components/candidates/CandidateAiScoreBadge";
+import CandidateInterviewStatusCell from "../components/candidates/CandidateInterviewStatusCell";
 import { useFeedback } from "../components/ui/Feedback";
 import {
   bulkCandidateAction,
   exportCandidatesCsv,
+  exportCandidatesZip,
   fetchCandidates,
   fetchCandidateStats,
   fetchDuplicateCandidates,
@@ -61,12 +69,27 @@ const getInitials = (name?: string) => {
   return name.slice(0, 2).toUpperCase();
 };
 
+const getVisiblePages = (current: number, total: number, maxVisible = 5): number[] => {
+  const safeTotal = Math.max(1, total);
+  const count = Math.min(maxVisible, safeTotal);
+  let start = Math.max(1, current - Math.floor(count / 2));
+  const end = Math.min(safeTotal, start + count - 1);
+  if (end - start + 1 < count) {
+    start = Math.max(1, end - count + 1);
+  }
+  const pages: number[] = [];
+  for (let i = start; i <= end; i++) pages.push(i);
+  return pages;
+};
+
 export default function CandidateDatabase() {
   const { toast, confirm } = useFeedback();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const currentUser = getStoredUser();
   const canEditCandidates = allowed(currentUser, "candidates:edit");
   const canExportCandidates = allowed(currentUser, "candidates:export");
+  const canScheduleInterview = allowed(currentUser, "interviews:create");
   const canBulkSelect = canEditCandidates || canExportCandidates;
 
   // Data states
@@ -83,7 +106,7 @@ export default function CandidateDatabase() {
 
   // Pagination & sorting
   const [page, setPage] = useState<number>(() => Number(searchParams.get("page")) || 1);
-  const [limit] = useState<number>(20);
+  const [limit, setLimit] = useState<number>(25);
   const [totalCount, setTotalCount] = useState<number>(0);
   const [totalPages, setTotalPages] = useState<number>(1);
 
@@ -104,8 +127,9 @@ export default function CandidateDatabase() {
   const [bulkOwnerModalOpen, setBulkOwnerModalOpen] = useState(false);
   const [selectedOwnerId, setSelectedOwnerId] = useState("");
 
-  // Slide-over preview
+  // Slide-over preview & full edit modal
   const [previewCandidate, setPreviewCandidate] = useState<CandidateItem | null>(null);
+  const [editingCandidateId, setEditingCandidateId] = useState<string | null>(null);
 
   // Duplicates review modal
   const [duplicateModalOpen, setDuplicateModalOpen] = useState(false);
@@ -279,6 +303,63 @@ export default function CandidateDatabase() {
     }
   };
 
+  // Export Resumes (ZIP)
+  const handleExportZIP = async () => {
+    try {
+      toast("Preparing resumes ZIP export...", "info");
+      let minExp: number | undefined;
+      let maxExp: number | undefined;
+      if (expRange === "0-2") {
+        minExp = 0;
+        maxExp = 2;
+      } else if (expRange === "2-5") {
+        minExp = 2;
+        maxExp = 5;
+      } else if (expRange === "5-8") {
+        minExp = 5;
+        maxExp = 8;
+      } else if (expRange === "8+") {
+        minExp = 8;
+      }
+
+      await exportCandidatesZip({
+        q: searchTerm,
+        job_id: jobFilter,
+        stage: stageFilter === "All" ? undefined : stageFilter,
+        source: sourceFilter === "All" ? undefined : sourceFilter,
+        location: locationFilter,
+        min_experience: minExp,
+        max_experience: maxExp,
+        candidate_ids: selectedIds.length > 0 ? selectedIds : undefined,
+      });
+      toast("Resumes ZIP export downloaded.", "success");
+    } catch (err: any) {
+      toast(err.message || "Failed to export resumes ZIP.", "error");
+    }
+  };
+
+  // Schedule Interview navigation with prefill
+  const handleScheduleInterview = (c: CandidateItem) => {
+    const jobTitle =
+      c.latest_application?.opening_title ||
+      c.applications?.[0]?.opening_title ||
+      c.interview_status?.job_title ||
+      c.current_role ||
+      "";
+    const resumeId = c.latest_application?.resume_id || c.applications?.[0]?.resume_id || "";
+    navigate("/interviews", {
+      state: {
+        scheduleCandidate: {
+          candidate_id: c.id,
+          candidate_name: c.full_name,
+          candidate_email: c.email,
+          resume_id: resumeId,
+          job_title: jobTitle,
+        },
+      },
+    });
+  };
+
   const stageBadgeTone = (stage?: string) => {
     const s = (stage || "").toUpperCase();
     if (s.includes("HIRED")) return "bg-emerald-50 text-emerald-700 border-emerald-200";
@@ -312,13 +393,22 @@ export default function CandidateDatabase() {
           )}
 
           {canExportCandidates && (
-            <button
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
-            >
-              <Download size={16} />
-              <span>Export CSV</span>
-            </button>
+            <>
+              <button
+                onClick={handleExportCSV}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+              >
+                <Download size={16} />
+                <span>Export CSV</span>
+              </button>
+              <button
+                onClick={handleExportZIP}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+              >
+                <FileArchive size={16} />
+                <span>Export Resumes (ZIP)</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -508,6 +598,8 @@ export default function CandidateDatabase() {
                 )}
                 <th className="px-4 py-3.5">Candidate</th>
                 <th className="px-4 py-3.5">Role &amp; Experience</th>
+                <th className="px-4 py-3.5">AI Score</th>
+                <th className="px-4 py-3.5">Interview</th>
                 <th className="px-4 py-3.5">Location</th>
                 <th className="px-4 py-3.5">Latest Applied Job</th>
                 <th className="px-4 py-3.5">Tags</th>
@@ -518,14 +610,14 @@ export default function CandidateDatabase() {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={canBulkSelect ? 8 : 7} className="py-12 text-center text-slate-400">
+                  <td colSpan={canBulkSelect ? 10 : 9} className="py-12 text-center text-slate-400">
                     <RefreshCw className="mx-auto mb-2 animate-spin" size={24} />
                     Loading candidates...
                   </td>
                 </tr>
               ) : candidates.length === 0 ? (
                 <tr>
-                  <td colSpan={canBulkSelect ? 8 : 7} className="py-12 text-center text-slate-400">
+                  <td colSpan={canBulkSelect ? 10 : 9} className="py-12 text-center text-slate-400">
                     <User className="mx-auto mb-2 text-slate-300" size={36} />
                     No candidates found matching the active filters.
                   </td>
@@ -579,6 +671,31 @@ export default function CandidateDatabase() {
                         <div className="text-xs text-slate-500">
                           {c.total_experience_years != null ? `${c.total_experience_years} yrs exp` : "Experience unlisted"}
                         </div>
+                        {(c.category || c.uploaded_by_name) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {c.category && (
+                              <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                                <Tag size={10} />
+                                {c.category}
+                              </span>
+                            )}
+                            {c.uploaded_by_name && (
+                              <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                                Uploaded by {c.uploaded_by_name}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* AI Score */}
+                      <td className="px-4 py-3.5">
+                        <CandidateAiScoreBadge score={c.ai_score} />
+                      </td>
+
+                      {/* Interview Status */}
+                      <td className="px-4 py-3.5">
+                        <CandidateInterviewStatusCell interviewStatus={c.interview_status} />
                       </td>
 
                       {/* Location */}
@@ -640,7 +757,41 @@ export default function CandidateDatabase() {
 
                       {/* Row Action */}
                       <td className="px-4 py-3.5 text-right">
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {canScheduleInterview && (
+                            <button
+                              type="button"
+                              onClick={() => handleScheduleInterview(c)}
+                              title="Schedule interview"
+                              className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                            >
+                              <Calendar size={13} />
+                              <span className="hidden xl:inline">Schedule</span>
+                            </button>
+                          )}
+                          {c.resume_url && (
+                            <a
+                              href={c.resume_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Preview resume"
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              <FileText size={13} />
+                              <span className="hidden xl:inline">Resume</span>
+                            </a>
+                          )}
+                          {canEditCandidates && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingCandidateId(c.id)}
+                              title="Edit candidate"
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              <Edit3 size={13} />
+                              <span className="hidden xl:inline">Edit</span>
+                            </button>
+                          )}
                           <Link
                             to={`/candidates/${c.id}`}
                             className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
@@ -659,13 +810,32 @@ export default function CandidateDatabase() {
         </div>
 
         {/* Pagination */}
-        <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 bg-slate-50 text-xs text-slate-500">
-          <div>
-            Showing <span className="font-semibold">{candidates.length}</span> of{" "}
-            <span className="font-semibold">{totalCount}</span> candidates
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 px-4 py-3 bg-slate-50 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              Showing <span className="font-semibold">{candidates.length}</span> of{" "}
+              <span className="font-semibold">{totalCount}</span> candidates
+            </span>
+            <label className="inline-flex items-center gap-1.5">
+              <span>Rows per page:</span>
+              <select
+                value={limit}
+                onChange={(e) => {
+                  setLimit(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+              >
+                {[10, 25, 50, 100].map((size) => (
+                  <option key={size} value={size}>
+                    {size}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page <= 1}
@@ -673,9 +843,20 @@ export default function CandidateDatabase() {
             >
               <ChevronLeft size={14} /> Previous
             </button>
-            <span className="font-medium">
-              Page {page} of {totalPages}
-            </span>
+            {getVisiblePages(page, totalPages, 5).map((pNum) => (
+              <button
+                key={pNum}
+                type="button"
+                onClick={() => setPage(pNum)}
+                className={`min-w-[28px] rounded-md border px-2 py-1 text-xs font-semibold transition ${
+                  pNum === page
+                    ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                {pNum}
+              </button>
+            ))}
             <button
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               disabled={page >= totalPages}
@@ -709,12 +890,20 @@ export default function CandidateDatabase() {
             </>
           )}
           {canExportCandidates && (
-            <button
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
-            >
-              <Download size={14} /> Export
-            </button>
+            <>
+              <button
+                onClick={handleExportCSV}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
+              >
+                <Download size={14} /> Export CSV
+              </button>
+              <button
+                onClick={handleExportZIP}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
+              >
+                <FileArchive size={14} /> Export ZIP
+              </button>
+            </>
           )}
           <div className="h-4 w-px bg-slate-700" />
           <button
@@ -751,6 +940,35 @@ export default function CandidateDatabase() {
                   <p className="text-sm text-slate-600">{previewCandidate.current_role || "Role unlisted"}</p>
                   <p className="text-xs text-slate-400">ID: {previewCandidate.id}</p>
                 </div>
+              </div>
+
+              {/* AI Score, Interview Status, Category & Uploader */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-500">AI Score</span>
+                  <CandidateAiScoreBadge score={previewCandidate.ai_score} />
+                </div>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-semibold text-slate-500">Interview</span>
+                  <div className="text-right">
+                    <CandidateInterviewStatusCell interviewStatus={previewCandidate.interview_status} />
+                  </div>
+                </div>
+                {previewCandidate.category && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-500">Category</span>
+                    <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                      <Tag size={10} />
+                      {previewCandidate.category}
+                    </span>
+                  </div>
+                )}
+                {previewCandidate.uploaded_by_name && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-500">Uploaded by</span>
+                    <span className="font-medium text-slate-700">{previewCandidate.uploaded_by_name}</span>
+                  </div>
+                )}
               </div>
 
               {/* Contact info */}
@@ -812,7 +1030,42 @@ export default function CandidateDatabase() {
               </div>
             </div>
 
-            <div className="border-t border-slate-100 pt-4 flex gap-3">
+            <div className="border-t border-slate-100 pt-4 space-y-2.5">
+              {(canScheduleInterview || previewCandidate.resume_url || canEditCandidates) && (
+                <div className="flex flex-wrap gap-2">
+                  {canScheduleInterview && (
+                    <button
+                      type="button"
+                      onClick={() => handleScheduleInterview(previewCandidate)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition"
+                    >
+                      <Calendar size={14} />
+                      <span>Schedule Interview</span>
+                    </button>
+                  )}
+                  {previewCandidate.resume_url && (
+                    <a
+                      href={previewCandidate.resume_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                    >
+                      <FileText size={14} />
+                      <span>Preview Resume</span>
+                    </a>
+                  )}
+                  {canEditCandidates && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingCandidateId(previewCandidate.id)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                    >
+                      <Edit3 size={14} />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                </div>
+              )}
               <Link
                 to={`/candidates/${previewCandidate.id}`}
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
@@ -999,6 +1252,17 @@ export default function CandidateDatabase() {
           </div>
         </div>
       )}
+
+      {/* ── Full A-Z Candidate Edit Modal ── */}
+      <CandidateEditModal
+        isOpen={Boolean(editingCandidateId)}
+        onClose={() => setEditingCandidateId(null)}
+        candidateId={editingCandidateId}
+        onSuccess={() => {
+          toast("Candidate profile updated.", "success");
+          loadData();
+        }}
+      />
     </div>
   );
 }
