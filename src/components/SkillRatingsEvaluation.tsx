@@ -475,6 +475,20 @@ export const SkillRatingsEvaluation: React.FC<SkillRatingsEvaluationProps> = ({
     toast(`Skill "${skillToRemove.skill_name}" removed.`, "info");
   };
 
+  const handleManualSkillRatingChange = (newRating: number) => {
+    if (readOnly || activeCategories.length > 0 || !skillRatings[selectedSkillIndex]) return;
+    const updatedSkills = skillRatings.map((s, idx) =>
+      idx === selectedSkillIndex
+        ? {
+            ...s,
+            rating: newRating,
+            evaluator_name: s.evaluator_name || currentLoggedInName || undefined,
+          }
+        : s
+    );
+    onChangeSkills(updatedSkills);
+  };
+
   // Clear weightage error when selected skill changes
   useEffect(() => {
     setWeightError(null);
@@ -1015,25 +1029,29 @@ export const SkillRatingsEvaluation: React.FC<SkillRatingsEvaluationProps> = ({
           )}
 
           {/* Active Skill Rating Sub-bar */}
-          {skillRatings[selectedSkillIndex] && (
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-xl">
-              <div className="flex items-center gap-3 flex-wrap">
-                <span className="text-xs font-extrabold text-slate-800">
-                  Overall Rating for <span className="text-indigo-600 uppercase tracking-wide">{skillRatings[selectedSkillIndex].skill_name}</span>:
-                </span>
+          {skillRatings[selectedSkillIndex] && (() => {
+            const canClickStars = !readOnly && activeCategories.length === 0;
+            const currentRating = Number(skillRatings[selectedSkillIndex].rating) || 0;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-xl">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="text-xs font-extrabold text-slate-800">
+                    Overall Rating for <span className="text-indigo-600 uppercase tracking-wide">{skillRatings[selectedSkillIndex].skill_name}</span>:
+                  </span>
 
-                {/* Non-editable Star Rating Display */}
-                <div className="flex items-center gap-1 select-none" title="Overall rating computed from category ratings">
-                  {[1, 2, 3, 4, 5].map((starVal) => {
-                    const currentRating = Number(skillRatings[selectedSkillIndex].rating) || 0;
-                    const isFilled = currentRating >= starVal;
-                    const isHalf = !isFilled && currentRating >= starVal - 0.5;
-
-                    return (
-                      <div
-                        key={starVal}
-                        className="p-0.5 cursor-default"
-                      >
+                  {/* Direct 1-5 star clicks when no categories exist; auto-computed when categories exist */}
+                  <div
+                    className="flex items-center gap-1 select-none"
+                    title={
+                      canClickStars
+                        ? "Click stars to rate this skill directly"
+                        : "Overall rating computed from category ratings"
+                    }
+                  >
+                    {[1, 2, 3, 4, 5].map((starVal) => {
+                      const isFilled = currentRating >= starVal;
+                      const isHalf = !isFilled && currentRating >= starVal - 0.5;
+                      const starEl = (
                         <Star
                           size={18}
                           className={`${
@@ -1041,38 +1059,65 @@ export const SkillRatingsEvaluation: React.FC<SkillRatingsEvaluationProps> = ({
                               ? "text-amber-400 fill-amber-400"
                               : isHalf
                               ? "text-amber-400 fill-amber-400/50"
+                              : canClickStars
+                              ? "text-slate-300 hover:text-amber-300"
                               : "text-slate-300"
                           } transition-colors`}
                         />
-                      </div>
-                    );
-                  })}
+                      );
+
+                      return canClickStars ? (
+                        <button
+                          key={starVal}
+                          type="button"
+                          onClick={() => handleManualSkillRatingChange(starVal)}
+                          className="p-0.5 cursor-pointer hover:scale-110 transition-transform"
+                          aria-label={`Rate ${skillRatings[selectedSkillIndex].skill_name} ${starVal} out of 5`}
+                          title={`Rate ${starVal} star${starVal > 1 ? "s" : ""}`}
+                        >
+                          {starEl}
+                        </button>
+                      ) : (
+                        <div key={starVal} className="p-0.5 cursor-default">
+                          {starEl}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Rating Display Badge */}
+                  <div
+                    className="flex items-center gap-1.5 bg-slate-100/90 px-3 py-1 rounded-xl border border-slate-200/90 shadow-2xs select-none"
+                    title={
+                      canClickStars
+                        ? "Manual star rating (add categories below for weighted scoring)"
+                        : "Auto-calculated from category ratings"
+                    }
+                  >
+                    <span className="text-xs font-black text-slate-900 px-0.5">
+                      {skillRatings[selectedSkillIndex].rating !== undefined && skillRatings[selectedSkillIndex].rating !== null && !isNaN(Number(skillRatings[selectedSkillIndex].rating))
+                        ? (currentRating % 1 === 0 ? currentRating : currentRating.toFixed(1))
+                        : "0.0"}
+                    </span>
+                    <span className="text-xs font-bold text-slate-400">/ 5.0</span>
+                  </div>
+
+                  {canClickStars && (
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      Click stars to rate
+                    </span>
+                  )}
                 </div>
 
-                {/* Non-editable Rating Display Badge */}
-                <div
-                  className="flex items-center gap-1.5 bg-slate-100/90 px-3 py-1 rounded-xl border border-slate-200/90 shadow-2xs select-none"
-                  title="Auto-calculated from category ratings"
-                >
-                  <span className="text-xs font-black text-slate-900 px-0.5">
-                    {skillRatings[selectedSkillIndex].rating !== undefined && skillRatings[selectedSkillIndex].rating !== null && !isNaN(Number(skillRatings[selectedSkillIndex].rating))
-                      ? (Number(skillRatings[selectedSkillIndex].rating) % 1 === 0
-                          ? Number(skillRatings[selectedSkillIndex].rating)
-                          : Number(skillRatings[selectedSkillIndex].rating).toFixed(1))
-                      : "0.0"}
+                {(skillRatings[selectedSkillIndex].evaluator_name || currentLoggedInName) && (
+                  <span className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                    Evaluator: <strong className="text-slate-700">{skillRatings[selectedSkillIndex].evaluator_name || currentLoggedInName}</strong>
                   </span>
-                  <span className="text-xs font-bold text-slate-400">/ 5.0</span>
-                </div>
+                )}
               </div>
-
-              {(skillRatings[selectedSkillIndex].evaluator_name || currentLoggedInName) && (
-                <span className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                  Evaluator: <strong className="text-slate-700">{skillRatings[selectedSkillIndex].evaluator_name || currentLoggedInName}</strong>
-                </span>
-              )}
-            </div>
-          )}
+            );
+          })()}
         </div>
       </div>
 

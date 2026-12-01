@@ -6,7 +6,15 @@ import {
 } from "lucide-react";
 import { useFeedback } from "../components/ui/Feedback";
 import { useTheme } from "../theme/ThemeProvider";
-import { careerAssetUrl, type CareerItem, type CareerLink, type CareerPageContent, type CareerSection, type CareerSectionType } from "../careers/api";
+import {
+  DEFAULT_PAGE_SETTINGS,
+  careerAssetUrl,
+  type CareerItem,
+  type CareerLink,
+  type CareerPageContent,
+  type CareerSection,
+  type CareerSectionType,
+} from "../careers/api";
 import { CAREER_ICONS } from "../careers/icons";
 import {
   discardCareerDraft,
@@ -44,6 +52,11 @@ const LABELS: Record<CareerSectionType, string> = {
 const ITEM_TYPES = ["life", "benefits", "testimonials", "faq", "highlights"];
 const ICON_TYPES = ["life", "benefits", "highlights"];
 const HEX = /^#[0-9a-fA-F]{6}$/;
+const HERO_CTA_DEFAULT = "Explore open positions";
+const EXTRA_TEXT_DEFAULTS = {
+  job_cta_title: "Be part of our journey",
+  job_cta_text: "Work on meaningful products, grow your skills and make an impact.",
+};
 
 const me = () => {
   try {
@@ -53,10 +66,38 @@ const me = () => {
   }
 };
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Field({
+  label,
+  hint,
+  onReset,
+  isDefault,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  onReset?: () => void;
+  isDefault?: boolean;
+  children: ReactNode;
+}) {
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-xs font-semibold text-slate-700">{label} {hint && <span className="font-normal text-slate-400">· {hint}</span>}</span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-slate-700">
+          {label} {hint && <span className="font-normal text-slate-400">· {hint}</span>}
+        </span>
+        {onReset && !isDefault && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              onReset();
+            }}
+            className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+          >
+            <RotateCcw size={10} /> Use default
+          </button>
+        )}
+      </div>
       {children}
     </label>
   );
@@ -161,7 +202,7 @@ function IconSelect({ value, onChange }: { value: string; onChange: (v: string) 
 }
 
 /** The editable fields of one section. */
-function SectionEditor({ section, onChange }: { section: CareerSection; onChange: (s: CareerSection) => void }) {
+function SectionEditor({ section, companyName, onChange }: { section: CareerSection; companyName?: string; onChange: (s: CareerSection) => void }) {
   const set = (patch: Partial<CareerSection>) => onChange({ ...section, ...patch });
   const items = section.items || [];
   const setItem = (i: number, patch: Partial<CareerItem>) => set({ items: items.map((it, k) => (k === i ? { ...it, ...patch } : it)) });
@@ -173,14 +214,47 @@ function SectionEditor({ section, onChange }: { section: CareerSection; onChange
     faq: { q: "", a: "" },
   };
   const stats = section.stats || [];
+  const defaultTitle =
+    section.type === "open_positions"
+      ? DEFAULT_PAGE_SETTINGS.listing_title
+      : section.type === "about" && companyName
+        ? `About ${companyName}`
+        : section.type === "benefits"
+          ? "Why work with us"
+          : LABELS[section.type];
+  const defaultAboutText = section.type === "about" && companyName
+    ? `Tell candidates what ${companyName} does and why it matters.`
+    : "";
+
   return (
     <div className="space-y-3">
-      {section.type !== "highlights" && <Field label="Heading"><input value={section.title} maxLength={120} onChange={(e) => set({ title: e.target.value })} className={input} /></Field>}
+      {section.type !== "highlights" && (
+        <Field
+          label="Heading"
+          isDefault={section.title === defaultTitle}
+          onReset={() => set({ title: defaultTitle })}
+        >
+          <input value={section.title} maxLength={120} onChange={(e) => set({ title: e.target.value })} className={input} />
+        </Field>
+      )}
       {section.type === "open_positions" && (
-        <Field label="Subheading"><input value={section.subtitle || ""} maxLength={300} onChange={(e) => set({ subtitle: e.target.value })} className={input} /></Field>
+        <Field
+          label="Subheading"
+          isDefault={(section.subtitle || "") === DEFAULT_PAGE_SETTINGS.listing_subtitle}
+          onReset={() => set({ subtitle: DEFAULT_PAGE_SETTINGS.listing_subtitle })}
+        >
+          <input value={section.subtitle || ""} maxLength={300} onChange={(e) => set({ subtitle: e.target.value })} className={input} />
+        </Field>
       )}
       {(section.type === "about" || section.type === "culture") && (
-        <Field label="Text" hint="blank lines start a new paragraph"><textarea rows={5} maxLength={5000} value={section.text || ""} onChange={(e) => set({ text: e.target.value })} className={input} /></Field>
+        <Field
+          label="Text"
+          hint="blank lines start a new paragraph"
+          isDefault={!defaultAboutText || (section.text || "") === defaultAboutText}
+          onReset={defaultAboutText ? () => set({ text: defaultAboutText }) : undefined}
+        >
+          <textarea rows={5} maxLength={5000} value={section.text || ""} onChange={(e) => set({ text: e.target.value })} className={input} />
+        </Field>
       )}
       {section.type === "about" && (
         <>
@@ -528,30 +602,42 @@ export default function CareerPageBuilder() {
               </Panel>
 
               <Panel title={<>Section Settings – <span className="text-indigo-700">{selected === "hero" ? "Hero Banner" : selectedSection ? (selectedSection.type === "highlights" ? LABELS.highlights : selectedSection.title) : ""}</span></>}>
-                {selected === "hero" ? (
-                  <div className="space-y-3">
-                    <Field label="Headline"><input value={draft.hero.title} maxLength={150} onChange={(e) => setHero({ title: e.target.value })} className={input} /></Field>
-                    <Field label="Subheadline"><textarea rows={2} maxLength={300} value={draft.hero.subtitle} onChange={(e) => setHero({ subtitle: e.target.value })} className={input} /></Field>
-                    <Field label="Small heading above"><input value={draft.hero.eyebrow} maxLength={100} onChange={(e) => setHero({ eyebrow: e.target.value })} className={input} /></Field>
-                    <Field label="Banner image"><ImageInput label="Upload" value={draft.hero.banner_url} onChange={(v) => setHero({ banner_url: v })} wide /></Field>
-                    <Field label="Layout">
-                      <div className="grid grid-cols-2 gap-2">
-                        {([["background", "Photo behind text"], ["split", "Text and photo side by side"]] as const).map(([k, label]) => (
-                          <button key={k} type="button" onClick={() => setHero({ layout: k })} className={`rounded-lg border px-2 py-1.5 text-xs ${(draft.hero.layout || "background") === k ? "border-indigo-500 bg-indigo-50 font-semibold text-indigo-700" : "border-slate-300"}`}>{label}</button>
-                        ))}
-                      </div>
-                    </Field>
-                    <Field label="Primary button"><input value={draft.hero.cta_label} maxLength={40} onChange={(e) => setHero({ cta_label: e.target.value })} className={input} /></Field>
-                    <Field label="Secondary button" hint="optional">
-                      <input value={draft.hero.secondary_cta_label || ""} maxLength={40} placeholder="Know Our Culture" onChange={(e) => setHero({ secondary_cta_label: e.target.value })} className={input} />
-                    </Field>
-                    {draft.hero.secondary_cta_label && (
-                      <Field label="Secondary button goes to"><TargetInput value={draft.hero.secondary_cta_target || ""} onChange={(v) => setHero({ secondary_cta_target: v })} sections={draft.sections} /></Field>
-                    )}
-                    <Field label="Badge text" hint="short, e.g. People · Products · Impact"><input value={draft.hero.badge_text || ""} maxLength={60} onChange={(e) => setHero({ badge_text: e.target.value })} className={input} /></Field>
-                  </div>
-                ) : selectedSection ? (
-                  <SectionEditor section={selectedSection} onChange={(next) => setSection(selectedSection.id, next)} />
+                {selected === "hero" ? (() => {
+                  const companyLabel = company?.name || me().company_name || "";
+                  const defaultEyebrow = companyLabel ? `Careers at ${companyLabel}` : DEFAULT_PAGE_SETTINGS.hero_eyebrow;
+                  return (
+                    <div className="space-y-3">
+                      <Field label="Headline" isDefault={draft.hero.title === DEFAULT_PAGE_SETTINGS.hero_title} onReset={() => setHero({ title: DEFAULT_PAGE_SETTINGS.hero_title })}>
+                        <input value={draft.hero.title} maxLength={150} onChange={(e) => setHero({ title: e.target.value })} className={input} />
+                      </Field>
+                      <Field label="Subheadline" isDefault={draft.hero.subtitle === DEFAULT_PAGE_SETTINGS.hero_subtitle} onReset={() => setHero({ subtitle: DEFAULT_PAGE_SETTINGS.hero_subtitle })}>
+                        <textarea rows={2} maxLength={300} value={draft.hero.subtitle} onChange={(e) => setHero({ subtitle: e.target.value })} className={input} />
+                      </Field>
+                      <Field label="Small heading above" isDefault={draft.hero.eyebrow === defaultEyebrow} onReset={() => setHero({ eyebrow: defaultEyebrow })}>
+                        <input value={draft.hero.eyebrow} maxLength={100} onChange={(e) => setHero({ eyebrow: e.target.value })} className={input} />
+                      </Field>
+                      <Field label="Banner image"><ImageInput label="Upload" value={draft.hero.banner_url} onChange={(v) => setHero({ banner_url: v })} wide /></Field>
+                      <Field label="Layout">
+                        <div className="grid grid-cols-2 gap-2">
+                          {([["background", "Photo behind text"], ["split", "Text and photo side by side"]] as const).map(([k, label]) => (
+                            <button key={k} type="button" onClick={() => setHero({ layout: k })} className={`rounded-lg border px-2 py-1.5 text-xs ${(draft.hero.layout || "background") === k ? "border-indigo-500 bg-indigo-50 font-semibold text-indigo-700" : "border-slate-300"}`}>{label}</button>
+                          ))}
+                        </div>
+                      </Field>
+                      <Field label="Primary button" isDefault={draft.hero.cta_label === HERO_CTA_DEFAULT} onReset={() => setHero({ cta_label: HERO_CTA_DEFAULT })}>
+                        <input value={draft.hero.cta_label} maxLength={40} onChange={(e) => setHero({ cta_label: e.target.value })} className={input} />
+                      </Field>
+                      <Field label="Secondary button" hint="optional">
+                        <input value={draft.hero.secondary_cta_label || ""} maxLength={40} placeholder="Know Our Culture" onChange={(e) => setHero({ secondary_cta_label: e.target.value })} className={input} />
+                      </Field>
+                      {draft.hero.secondary_cta_label && (
+                        <Field label="Secondary button goes to"><TargetInput value={draft.hero.secondary_cta_target || ""} onChange={(v) => setHero({ secondary_cta_target: v })} sections={draft.sections} /></Field>
+                      )}
+                      <Field label="Badge text" hint="short, e.g. People · Products · Impact"><input value={draft.hero.badge_text || ""} maxLength={60} onChange={(e) => setHero({ badge_text: e.target.value })} className={input} /></Field>
+                    </div>
+                  );
+                })() : selectedSection ? (
+                  <SectionEditor section={selectedSection} companyName={company?.name || me().company_name} onChange={(next) => setSection(selectedSection.id, next)} />
                 ) : (
                   <p className="text-sm text-slate-500">Choose a section above.</p>
                 )}
@@ -564,13 +650,49 @@ export default function CareerPageBuilder() {
             return (
               <Panel title="Job Listings">
                 <div className="space-y-3">
-                  {pos && <SectionEditor section={pos} onChange={(next) => setSection(pos.id, next)} />}
-                  <Field label="Search box hint"><input value={draft.texts.search_placeholder} maxLength={300} onChange={(e) => set("texts", { ...draft.texts, search_placeholder: e.target.value })} className={input} /></Field>
-                  <Field label="When there are no open jobs"><input value={draft.texts.empty_message} maxLength={300} onChange={(e) => set("texts", { ...draft.texts, empty_message: e.target.value })} className={input} /></Field>
-                  <Field label="After applying: title"><input value={draft.texts.success_title} maxLength={300} onChange={(e) => set("texts", { ...draft.texts, success_title: e.target.value })} className={input} /></Field>
-                  <Field label="After applying: message"><textarea rows={2} maxLength={300} value={draft.texts.success_message} onChange={(e) => set("texts", { ...draft.texts, success_message: e.target.value })} className={input} /></Field>
-                  <Field label="Job page closing banner: title"><input value={draft.texts.job_cta_title || ""} maxLength={300} onChange={(e) => set("texts", { ...draft.texts, job_cta_title: e.target.value })} className={input} /></Field>
-                  <Field label="Job page closing banner: text"><input value={draft.texts.job_cta_text || ""} maxLength={300} onChange={(e) => set("texts", { ...draft.texts, job_cta_text: e.target.value })} className={input} /></Field>
+                  {pos && <SectionEditor section={pos} companyName={company?.name || me().company_name} onChange={(next) => setSection(pos.id, next)} />}
+                  <Field
+                    label="Search box hint"
+                    isDefault={draft.texts.search_placeholder === DEFAULT_PAGE_SETTINGS.search_placeholder}
+                    onReset={() => set("texts", { ...draft.texts, search_placeholder: DEFAULT_PAGE_SETTINGS.search_placeholder })}
+                  >
+                    <input value={draft.texts.search_placeholder} maxLength={300} onChange={(e) => set("texts", { ...draft.texts, search_placeholder: e.target.value })} className={input} />
+                  </Field>
+                  <Field
+                    label="When there are no open jobs"
+                    isDefault={draft.texts.empty_message === DEFAULT_PAGE_SETTINGS.empty_message}
+                    onReset={() => set("texts", { ...draft.texts, empty_message: DEFAULT_PAGE_SETTINGS.empty_message })}
+                  >
+                    <input value={draft.texts.empty_message} maxLength={300} onChange={(e) => set("texts", { ...draft.texts, empty_message: e.target.value })} className={input} />
+                  </Field>
+                  <Field
+                    label="After applying: title"
+                    isDefault={draft.texts.success_title === DEFAULT_PAGE_SETTINGS.success_title}
+                    onReset={() => set("texts", { ...draft.texts, success_title: DEFAULT_PAGE_SETTINGS.success_title })}
+                  >
+                    <input value={draft.texts.success_title} maxLength={300} onChange={(e) => set("texts", { ...draft.texts, success_title: e.target.value })} className={input} />
+                  </Field>
+                  <Field
+                    label="After applying: message"
+                    isDefault={draft.texts.success_message === DEFAULT_PAGE_SETTINGS.success_message}
+                    onReset={() => set("texts", { ...draft.texts, success_message: DEFAULT_PAGE_SETTINGS.success_message })}
+                  >
+                    <textarea rows={2} maxLength={300} value={draft.texts.success_message} onChange={(e) => set("texts", { ...draft.texts, success_message: e.target.value })} className={input} />
+                  </Field>
+                  <Field
+                    label="Job page closing banner: title"
+                    isDefault={(draft.texts.job_cta_title || "") === EXTRA_TEXT_DEFAULTS.job_cta_title}
+                    onReset={() => set("texts", { ...draft.texts, job_cta_title: EXTRA_TEXT_DEFAULTS.job_cta_title })}
+                  >
+                    <input value={draft.texts.job_cta_title || ""} maxLength={300} onChange={(e) => set("texts", { ...draft.texts, job_cta_title: e.target.value })} className={input} />
+                  </Field>
+                  <Field
+                    label="Job page closing banner: text"
+                    isDefault={(draft.texts.job_cta_text || "") === EXTRA_TEXT_DEFAULTS.job_cta_text}
+                    onReset={() => set("texts", { ...draft.texts, job_cta_text: EXTRA_TEXT_DEFAULTS.job_cta_text })}
+                  >
+                    <input value={draft.texts.job_cta_text || ""} maxLength={300} onChange={(e) => set("texts", { ...draft.texts, job_cta_text: e.target.value })} className={input} />
+                  </Field>
                   <p className="text-xs text-slate-500">The jobs themselves come from <Link to="/job-openings" className="font-semibold text-indigo-600 hover:underline">Job Openings</Link>: published jobs that take applications are listed.</p>
                 </div>
               </Panel>
@@ -604,21 +726,39 @@ export default function CareerPageBuilder() {
             </Panel>
           )}
 
-          {tab === "seo" && (
-            <Panel title="SEO & Sharing">
-              <div className="space-y-3">
-                <p className="text-xs text-slate-500">How the page appears in search results and when its link is shared.</p>
-                <Field label="Page title" hint={`${draft.seo.title.length}/70`}><input value={draft.seo.title} maxLength={70} onChange={(e) => set("seo", { ...draft.seo, title: e.target.value })} className={input} /></Field>
-                <Field label="Description" hint={`${draft.seo.description.length}/160`}><textarea rows={3} maxLength={160} value={draft.seo.description} onChange={(e) => set("seo", { ...draft.seo, description: e.target.value })} className={input} /></Field>
-                <Field label="Share image"><ImageInput label="Upload" value={draft.seo.share_image_url} onChange={(v) => set("seo", { ...draft.seo, share_image_url: v })} wide /></Field>
-                <div className="rounded-xl border border-slate-200 p-3">
-                  <p className="truncate text-sm font-medium text-indigo-700">{draft.seo.title || draft.hero.eyebrow}</p>
-                  <p className="truncate text-xs text-emerald-700">{careersUrl}</p>
-                  <p className="line-clamp-2 text-xs text-slate-600">{draft.seo.description}</p>
+          {tab === "seo" && (() => {
+            const companyLabel = company?.name || me().company_name || "";
+            const defaultSeoTitle = companyLabel ? `Careers at ${companyLabel}` : DEFAULT_PAGE_SETTINGS.hero_eyebrow;
+            return (
+              <Panel title="SEO & Sharing">
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-500">How the page appears in search results and when its link is shared.</p>
+                  <Field
+                    label="Page title"
+                    hint={`${draft.seo.title.length}/70`}
+                    isDefault={draft.seo.title === defaultSeoTitle}
+                    onReset={() => set("seo", { ...draft.seo, title: defaultSeoTitle })}
+                  >
+                    <input value={draft.seo.title} maxLength={70} onChange={(e) => set("seo", { ...draft.seo, title: e.target.value })} className={input} />
+                  </Field>
+                  <Field
+                    label="Description"
+                    hint={`${draft.seo.description.length}/160`}
+                    isDefault={draft.seo.description === DEFAULT_PAGE_SETTINGS.hero_subtitle}
+                    onReset={() => set("seo", { ...draft.seo, description: DEFAULT_PAGE_SETTINGS.hero_subtitle })}
+                  >
+                    <textarea rows={3} maxLength={160} value={draft.seo.description} onChange={(e) => set("seo", { ...draft.seo, description: e.target.value })} className={input} />
+                  </Field>
+                  <Field label="Share image"><ImageInput label="Upload" value={draft.seo.share_image_url} onChange={(v) => set("seo", { ...draft.seo, share_image_url: v })} wide /></Field>
+                  <div className="rounded-xl border border-slate-200 p-3">
+                    <p className="truncate text-sm font-medium text-indigo-700">{draft.seo.title || draft.hero.eyebrow}</p>
+                    <p className="truncate text-xs text-emerald-700">{careersUrl}</p>
+                    <p className="line-clamp-2 text-xs text-slate-600">{draft.seo.description}</p>
+                  </div>
                 </div>
-              </div>
-            </Panel>
-          )}
+              </Panel>
+            );
+          })()}
         </div>
 
         {/* Middle: preview */}

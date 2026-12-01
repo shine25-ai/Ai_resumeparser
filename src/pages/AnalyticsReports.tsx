@@ -61,6 +61,8 @@ const FUNNEL_COLORS = [
 ];
 
 const INTERVIEW_STAGE_NAMES = new Set(["Shortlisted", "Interviewed", "Selected", "Hired"]);
+const EXP_COLORS = ["#38bdf8", "#14b8a6", "#6366f1", "#8b5cf6"];
+type RangeValue = "7" | "30" | "90" | "180" | "365" | "all";
 
 function TrendBadge({
   pct,
@@ -94,7 +96,7 @@ function TrendBadge({
 
 export default function AnalyticsReports() {
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
-  const [days, setDays] = useState<number>(90);
+  const [range, setRange] = useState<RangeValue>("90");
   const [selectedJobId, setSelectedJobId] = useState<string>("all");
   const [selectedDepartment, setSelectedDepartment] = useState<string>("all");
   const [selectedRecruiterId, setSelectedRecruiterId] = useState<string>("all");
@@ -141,8 +143,11 @@ export default function AnalyticsReports() {
       .catch(() => setStaffUsers([]));
   }, []);
 
+  const isAllTime = range === "all";
+  const daysNum = isAllTime ? undefined : Number(range);
+
   const loadReports = async (
-    rangeDays: number,
+    rangeVal: RangeValue,
     jobId: string,
     department: string,
     recruiterId: string,
@@ -151,7 +156,8 @@ export default function AnalyticsReports() {
     setError(null);
     try {
       const res = await fetchRecruitmentReports({
-        days: rangeDays,
+        allTime: rangeVal === "all",
+        days: rangeVal === "all" ? undefined : Number(rangeVal),
         jobId: jobId !== "all" ? jobId : undefined,
         department: department !== "all" ? department : undefined,
         recruiterId: recruiterId !== "all" ? recruiterId : undefined,
@@ -165,14 +171,15 @@ export default function AnalyticsReports() {
   };
 
   useEffect(() => {
-    loadReports(days, selectedJobId, selectedDepartment, selectedRecruiterId);
-  }, [days, selectedJobId, selectedDepartment, selectedRecruiterId]);
+    loadReports(range, selectedJobId, selectedDepartment, selectedRecruiterId);
+  }, [range, selectedJobId, selectedDepartment, selectedRecruiterId]);
 
   const handleDownload = async () => {
     setExporting(true);
     try {
       await downloadRecruitmentReportsCsv({
-        days,
+        allTime: isAllTime,
+        days: daysNum,
         jobId: selectedJobId !== "all" ? selectedJobId : undefined,
         department: selectedDepartment !== "all" ? selectedDepartment : undefined,
         recruiterId: selectedRecruiterId !== "all" ? selectedRecruiterId : undefined,
@@ -240,6 +247,9 @@ export default function AnalyticsReports() {
   const departments = data?.hiring_by_department ?? [];
   const recruiters = data?.recruiter_performance ?? [];
   const insights = data?.key_insights ?? [];
+  const experienceDistribution = data?.experience_distribution ?? [];
+  const expTotal = experienceDistribution.reduce((sum, item) => sum + (item.count || 0), 0);
+  const interviewSuccessRate = data?.interview_success_rate;
   const activeTabLabel = SUB_TABS.find((t) => t.id === activeTab)?.label ?? "Recruitment Dashboard";
 
   const kpiCardsGrid = (
@@ -255,7 +265,7 @@ export default function AnalyticsReports() {
         <div className="text-2xl font-bold text-slate-900 tracking-tight">
           {(kpis?.jobs_opened.value ?? 0).toLocaleString()}
         </div>
-        <TrendBadge pct={kpis?.jobs_opened.change_pct ?? 0} days={days} />
+        <TrendBadge pct={kpis?.jobs_opened.change_pct ?? 0} days={daysNum} suffix={isAllTime ? "all time" : undefined} />
       </div>
 
       {/* Card 2: Applications */}
@@ -625,6 +635,152 @@ export default function AnalyticsReports() {
     </div>
   );
 
+  const renderExperienceDistributionCard = (colSpanClass = "") => (
+    <div className={`${colSpanClass} bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between`}>
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-sm font-bold text-slate-900">Experience Distribution</h2>
+        <span className="text-xs font-medium text-slate-500">All candidates</span>
+      </div>
+
+      {experienceDistribution.length === 0 || expTotal === 0 ? (
+        <div className="flex flex-col items-center justify-center py-12 text-center text-xs text-slate-400">
+          <span>No candidate experience data recorded for this period yet.</span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-5 py-2">
+          <div className="relative w-36 h-36 shrink-0 flex items-center justify-center">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={experienceDistribution}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={42}
+                  outerRadius={62}
+                  paddingAngle={3}
+                  dataKey="count"
+                  nameKey="label"
+                >
+                  {experienceDistribution.map((entry, idx) => (
+                    <Cell key={`${entry.label}-${idx}`} fill={EXP_COLORS[idx % EXP_COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip
+                  formatter={(value: any, name: any) => [`${Number(value).toLocaleString()}`, String(name)]}
+                  contentStyle={{
+                    backgroundColor: "#ffffff",
+                    borderRadius: "8px",
+                    border: "1px solid #e2e8f0",
+                    fontSize: "12px",
+                  }}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+              <span className="text-sm font-bold text-slate-900 leading-tight">
+                {expTotal.toLocaleString()}
+              </span>
+              <span className="text-[10px] text-slate-500">Candidates</span>
+            </div>
+          </div>
+
+          <div className="flex-1 space-y-2 text-xs">
+            {experienceDistribution.map((band, idx) => {
+              const color = EXP_COLORS[idx % EXP_COLORS.length];
+              const pct = expTotal > 0 ? Math.round((band.count / expTotal) * 100) : 0;
+              return (
+                <div key={band.label} className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-slate-700 font-medium">
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                    <span>{band.label}</span>
+                  </span>
+                  <span className="font-bold text-slate-900 tabular-nums">
+                    {band.count.toLocaleString()} ({pct}%)
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="text-[11px] text-slate-400 text-center pt-2 border-t border-slate-100">
+        Candidate experience bands across the selected range
+      </div>
+    </div>
+  );
+
+  const renderInterviewSuccessCard = (colSpanClass = "") => {
+    const selected = interviewSuccessRate?.selected ?? 0;
+    const rejected = interviewSuccessRate?.rejected ?? 0;
+    const rate = interviewSuccessRate?.rate ?? null;
+    const rateLabel = rate === null || rate === undefined ? "—" : `${Number.isInteger(rate) ? rate : rate.toFixed(1)}%`;
+    const pctClamped = rate === null || rate === undefined ? 0 : Math.min(100, Math.max(0, rate));
+    const radius = 42;
+    const circumference = 2 * Math.PI * radius;
+    const strokeDashoffset = circumference * (1 - pctClamped / 100);
+
+    return (
+      <div className={`${colSpanClass} bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between`}>
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-sm font-bold text-slate-900">Interview Success Rate</h2>
+          <span className="text-xs font-medium text-slate-500">Selected vs. Rejected</span>
+        </div>
+
+        <div className="flex items-center gap-6 py-2">
+          <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
+            <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+              <circle
+                cx="50"
+                cy="50"
+                r={radius}
+                fill="none"
+                stroke="#f1f5f9"
+                strokeWidth="10"
+              />
+              {rate !== null && rate !== undefined && (
+                <circle
+                  cx="50"
+                  cy="50"
+                  r={radius}
+                  fill="none"
+                  stroke="#10b981"
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={strokeDashoffset}
+                />
+              )}
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span className="text-lg font-bold text-slate-900 tabular-nums">{rateLabel}</span>
+              <span className="text-[10px] text-slate-500">Pass rate</span>
+            </div>
+          </div>
+
+          <div className="flex-1 grid grid-cols-2 gap-3 text-xs">
+            <div className="rounded-lg border border-emerald-100 bg-emerald-50/60 p-3">
+              <span className="text-[11px] font-medium text-emerald-700 block">Selected</span>
+              <span className="text-lg font-bold text-emerald-900 tabular-nums">
+                {selected.toLocaleString()}
+              </span>
+            </div>
+            <div className="rounded-lg border border-rose-100 bg-rose-50/60 p-3">
+              <span className="text-[11px] font-medium text-rose-700 block">Rejected</span>
+              <span className="text-lg font-bold text-rose-900 tabular-nums">
+                {rejected.toLocaleString()}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="text-[11px] text-slate-400 text-center pt-2 border-t border-slate-100">
+          Selected / (Selected + Rejected) across completed interviews
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="max-w-[1440px] mx-auto space-y-5 pb-12 font-sans text-slate-900">
       {/* ── Breadcrumb & Top Header ────────────────────────────────────────── */}
@@ -652,20 +808,23 @@ export default function AnalyticsReports() {
               <div className="flex flex-col text-left">
                 <select
                   aria-label="Report Date Range"
-                  value={days}
-                  onChange={(e) => setDays(Number(e.target.value))}
+                  value={range}
+                  onChange={(e) => setRange(e.target.value as RangeValue)}
                   className="text-xs font-bold text-slate-800 bg-transparent outline-hidden cursor-pointer"
                 >
-                  <option value={7}>Last 7 Days</option>
-                  <option value={30}>Last 30 Days</option>
-                  <option value={90}>Last 90 Days</option>
-                  <option value={180}>Last 6 Months</option>
-                  <option value={365}>Last 12 Months</option>
+                  <option value="7">Last 7 Days</option>
+                  <option value="30">Last 30 Days</option>
+                  <option value="90">Last 90 Days</option>
+                  <option value="180">Last 6 Months</option>
+                  <option value="365">Last 12 Months</option>
+                  <option value="all">All time</option>
                 </select>
                 <span className="text-[10px] text-slate-400 font-medium">
-                  {data?.start_date && data?.end_date
-                    ? `${data.start_date} – ${data.end_date}`
-                    : "Selected range"}
+                  {isAllTime
+                    ? "All time"
+                    : data?.start_date && data?.end_date
+                      ? `${data.start_date} – ${data.end_date}`
+                      : "Selected range"}
                 </span>
               </div>
             </div>
@@ -683,7 +842,7 @@ export default function AnalyticsReports() {
             )}
 
             <button
-              onClick={() => loadReports(days, selectedJobId, selectedDepartment, selectedRecruiterId)}
+              onClick={() => loadReports(range, selectedJobId, selectedDepartment, selectedRecruiterId)}
               title="Refresh reports"
               className="p-2 text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-lg shadow-xs hover:bg-slate-50 transition"
             >
@@ -803,6 +962,10 @@ export default function AnalyticsReports() {
             {renderRecruiterCard("lg:col-span-4")}
             {renderInsightsCard("lg:col-span-4")}
           </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {renderExperienceDistributionCard("lg:col-span-6")}
+            {renderInterviewSuccessCard("lg:col-span-6")}
+          </div>
         </>
       )}
 
@@ -846,18 +1009,20 @@ export default function AnalyticsReports() {
               <div className="text-3xl font-bold text-slate-900 tracking-tight">
                 {(kpis?.interviews.value ?? 0).toLocaleString()}
               </div>
-              <TrendBadge pct={kpis?.interviews.change_pct ?? 0} days={days} />
+              <TrendBadge pct={kpis?.interviews.change_pct ?? 0} days={daysNum} suffix={isAllTime ? "all time" : undefined} />
             </div>
             <p className="text-[11px] text-slate-400 pt-4 border-t border-slate-100 mt-4">
               Non-cancelled interviews scheduled in the selected period
             </p>
           </div>
 
+          {renderInterviewSuccessCard("lg:col-span-4")}
+
           {renderFunnelCard(
             "Funnel Interview Stages",
             hasFunnelData ? funnel.filter((s) => INTERVIEW_STAGE_NAMES.has(s.stage)) : [],
             "No interview stage progression recorded for this period yet.",
-            "lg:col-span-8"
+            "lg:col-span-4"
           )}
         </div>
       )}

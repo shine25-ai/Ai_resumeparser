@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, Briefcase, Building2, Check, ChevronLeft, CircleCheck, Eye, Loader2, Upload } from "lucide-react";
+import { ArrowRight, Briefcase, Building2, Check, ChevronLeft, CircleCheck, Eye, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { useFeedback } from "../components/ui/Feedback";
 import { uploadBrandingImage } from "../utils/adminApi";
 import { createWorkspace, fetchAllCompanies, type CompanyLimits } from "../utils/jobsApi";
@@ -20,6 +20,7 @@ const STEPS = [
 ];
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function Preview({ profile, slug, primary, secondary, logo, headline }: { profile: ProfileDraft; slug: string; primary: string; secondary: string; logo: string; headline: string }) {
   const name = profile.short_name || profile.name || "Your company";
@@ -63,7 +64,8 @@ export default function CreateCompany() {
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
   const [domains, setDomains] = useState("");
-  const [admin, setAdmin] = useState({ full_name: "", email: "", password: "" });
+  const [admin, setAdmin] = useState({ full_name: "", email: "", password: "", phone: "" });
+  const [extraAdmins, setExtraAdmins] = useState<{ full_name: string; email: string; phone: string }[]>([]);
   const [primary, setPrimary] = useState(branding.colors.primary);
   const [secondary, setSecondary] = useState(branding.colors.secondary || "#2563eb");
   const [logo, setLogo] = useState("");
@@ -83,19 +85,63 @@ export default function CreateCompany() {
   const cleanSlug = slugify(shownSlug);
   const slugTaken = existing.includes(cleanSlug);
   const domainList = parseDomains(domains);
-  const emailDomain = admin.email.trim().toLowerCase().split("@")[1] || "";
-  const emailMismatch = !!admin.email && domainList.length > 0 && !domainList.includes(emailDomain);
+  const adminEmailNorm = admin.email.trim().toLowerCase();
+  const emailDomain = adminEmailNorm.split("@")[1] || "";
+  const emailMismatch = !!adminEmailNorm && domainList.length > 0 && !domainList.includes(emailDomain);
+
+  const duplicateEmails = useMemo(() => {
+    const counts = new Map<string, number>();
+    [admin.email, ...extraAdmins.map((ea) => ea.email)].forEach((raw) => {
+      const em = raw.trim().toLowerCase();
+      if (em) counts.set(em, (counts.get(em) || 0) + 1);
+    });
+    return new Set(Array.from(counts.entries()).filter(([, c]) => c > 1).map(([em]) => em));
+  }, [admin.email, extraAdmins]);
+
+  const extraAdminErrors = useMemo(
+    () =>
+      extraAdmins.map((ea) => {
+        const em = ea.email.trim().toLowerCase();
+        const dom = em.split("@")[1] || "";
+        const invalidEmail = !!em && !EMAIL_RE.test(em);
+        const domainMismatch = !!em && !invalidEmail && domainList.length > 0 && !domainList.includes(dom);
+        const duplicate = !!em && duplicateEmails.has(em);
+        return {
+          missingName: ea.full_name.trim().length < 2,
+          missingEmail: !em,
+          invalidEmail,
+          domainMismatch,
+          duplicate,
+          valid: ea.full_name.trim().length >= 2 && !!em && !invalidEmail && !domainMismatch && !duplicate,
+        };
+      }),
+    [extraAdmins, domainList, duplicateEmails]
+  );
+
+  const mainAdminDuplicate = !!adminEmailNorm && duplicateEmails.has(adminEmailNorm);
+  const mainAdminInvalidEmail = !!adminEmailNorm && !EMAIL_RE.test(adminEmailNorm);
 
   const valid = useMemo(() => [
-    !!profile.name.trim() && !!cleanSlug && !slugTaken && !!profile.industry && !!profile.contact.name.trim() && /\S+@\S+\.\S+/.test(profile.contact.email),
-    admin.full_name.trim().length >= 2 && /\S+@\S+\.\S+/.test(admin.email) && admin.password.length >= 6 && !emailMismatch,
+    !!profile.name.trim() && !!cleanSlug && !slugTaken && !!profile.industry && !!profile.contact.name.trim() && EMAIL_RE.test(profile.contact.email.trim()),
+    admin.full_name.trim().length >= 2 &&
+      EMAIL_RE.test(adminEmailNorm) &&
+      admin.password.length >= 6 &&
+      !emailMismatch &&
+      !mainAdminDuplicate &&
+      extraAdminErrors.every((e) => e.valid),
     HEX.test(primary) && HEX.test(secondary),
     true,
-  ], [profile, cleanSlug, slugTaken, admin, emailMismatch, primary, secondary]);
+  ], [profile, cleanSlug, slugTaken, admin, adminEmailNorm, emailMismatch, mainAdminDuplicate, extraAdminErrors, primary, secondary]);
 
   const submit = async () => {
     setSaving(true);
     try {
+      const adminPhone = admin.phone.trim();
+      const cleanedExtras = extraAdmins.map((ea) => ({
+        full_name: ea.full_name.trim(),
+        email: ea.email.trim(),
+        ...(ea.phone.trim() ? { phone: ea.phone.trim() } : {}),
+      }));
       const saved = await createWorkspace({
         ...profile,
         name: profile.name.trim(),
@@ -105,7 +151,14 @@ export default function CreateCompany() {
         plan,
         plan_valid_until: validUntil || null,
         limits,
-        admin: { full_name: admin.full_name.trim(), email: admin.email.trim(), password: admin.password },
+        admin: {
+          full_name: admin.full_name.trim(),
+          email: admin.email.trim(),
+          password: admin.password,
+          ...(adminPhone ? { admin_phone: adminPhone } : {}),
+        },
+        ...(adminPhone ? { admin_phone: adminPhone } : {}),
+        ...(cleanedExtras.length ? { extra_admins: cleanedExtras } : {}),
         branding: { colors: { primary: primary.toLowerCase(), secondary: secondary.toLowerCase() }, ...(logo ? { logo_url: logo } : {}) },
         career_headline: headline.trim() || undefined,
       });
@@ -211,12 +264,96 @@ export default function CreateCompany() {
                   </span>
                 </Field>
                 <h3 className="pt-1 text-sm font-bold text-slate-900">First administrator (Company Admin)</h3>
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Full name" required><input required minLength={2} maxLength={100} value={admin.full_name} onChange={(e) => setAdmin({ ...admin, full_name: e.target.value })} className={inputClass} /></Field>
-                  <Field label="Email" required><input required type="email" value={admin.email} onChange={(e) => setAdmin({ ...admin, email: e.target.value })} placeholder={domainList[0] ? `hr@${domainList[0]}` : "hr@company.com"} className={inputClass} /></Field>
+                  <Field label="Email" required>
+                    <input
+                      required
+                      type="email"
+                      value={admin.email}
+                      onChange={(e) => setAdmin({ ...admin, email: e.target.value })}
+                      placeholder={domainList[0] ? `hr@${domainList[0]}` : "hr@company.com"}
+                      className={`${inputClass} ${mainAdminInvalidEmail || emailMismatch || mainAdminDuplicate ? "border-rose-400" : ""}`}
+                    />
+                  </Field>
+                  <Field label="Admin phone" hint="optional">
+                    <input type="tel" maxLength={30} value={admin.phone} onChange={(e) => setAdmin({ ...admin, phone: e.target.value })} placeholder="+91 98765 43210" className={inputClass} />
+                  </Field>
                   <Field label="Temporary password" hint="at least 6 characters" required><input required minLength={6} type="text" autoComplete="new-password" value={admin.password} onChange={(e) => setAdmin({ ...admin, password: e.target.value })} className={inputClass} /></Field>
                 </div>
+                {mainAdminInvalidEmail && <p className="text-xs text-rose-600">Enter a valid administrator email address.</p>}
                 {emailMismatch && <p className="text-xs text-rose-600">The administrator's email must be at {domainList.map((d) => "@" + d).join(", ")}.</p>}
+                {mainAdminDuplicate && <p className="text-xs text-rose-600">Administrator emails must be unique (duplicate email found).</p>}
+
+                <div className="space-y-3 border-t border-slate-100 pt-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">Additional administrators</h3>
+                      <p className="text-xs text-slate-500">Optional extra company admins invited the same way as the main admin.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setExtraAdmins([...extraAdmins, { full_name: "", email: "", phone: "" }])}
+                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50/60 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      <Plus size={13} /> Add another admin
+                    </button>
+                  </div>
+
+                  {extraAdmins.map((ea, idx) => {
+                    const err = extraAdminErrors[idx];
+                    return (
+                      <div key={idx} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                        <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
+                          <Field label="Full name" required>
+                            <input
+                              required
+                              minLength={2}
+                              maxLength={100}
+                              value={ea.full_name}
+                              onChange={(e) => setExtraAdmins(extraAdmins.map((x, k) => (k === idx ? { ...x, full_name: e.target.value } : x)))}
+                              placeholder="Alex Johnson"
+                              className={inputClass}
+                            />
+                          </Field>
+                          <Field label="Email" required>
+                            <input
+                              required
+                              type="email"
+                              value={ea.email}
+                              onChange={(e) => setExtraAdmins(extraAdmins.map((x, k) => (k === idx ? { ...x, email: e.target.value } : x)))}
+                              placeholder={domainList[0] ? `admin2@${domainList[0]}` : "admin2@company.com"}
+                              className={`${inputClass} ${err?.invalidEmail || err?.domainMismatch || err?.duplicate ? "border-rose-400" : ""}`}
+                            />
+                          </Field>
+                          <Field label="Phone" hint="optional">
+                            <input
+                              type="tel"
+                              maxLength={30}
+                              value={ea.phone}
+                              onChange={(e) => setExtraAdmins(extraAdmins.map((x, k) => (k === idx ? { ...x, phone: e.target.value } : x)))}
+                              placeholder="+91 98765 43210"
+                              className={inputClass}
+                            />
+                          </Field>
+                          <button
+                            type="button"
+                            onClick={() => setExtraAdmins(extraAdmins.filter((_, k) => k !== idx))}
+                            className="inline-flex h-[38px] items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-slate-400 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                            aria-label={`Remove admin ${idx + 1}`}
+                            title="Remove admin"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                        {err?.invalidEmail && <p className="text-xs text-rose-600">Enter a valid email address.</p>}
+                        {err?.domainMismatch && <p className="text-xs text-rose-600">Email must be at {domainList.map((d) => "@" + d).join(", ")}.</p>}
+                        {err?.duplicate && <p className="text-xs text-rose-600">Duplicate email address. Each admin must have a unique email.</p>}
+                      </div>
+                    );
+                  })}
+                </div>
+
                 <p className="text-xs text-slate-500">More users (HR, recruiters, interviewers) can be invited from the company's Users page after it is created.</p>
               </>
             )}
@@ -268,7 +405,10 @@ export default function CreateCompany() {
                     ["Contact", [profile.contact.name, profile.contact.email].filter(Boolean).join(" · ") || "—"],
                     ["Address", [profile.address.city, profile.address.state, profile.address.country].filter(Boolean).join(", ") || "—"],
                     ["Email domains", domainList.length ? domainList.map((d) => "@" + d).join(", ") : "Any"],
-                    ["Administrator", `${admin.full_name} (${admin.email})`],
+                    ["Administrator", `${admin.full_name} (${admin.email})${admin.phone.trim() ? ` · ${admin.phone.trim()}` : ""}`],
+                    ...(extraAdmins.length
+                      ? [["Additional admins", extraAdmins.map((ea) => `${ea.full_name.trim()} (${ea.email.trim()})`).join(", ")]]
+                      : []),
                     ["Plan", `${plan || "—"}${validUntil ? ` · until ${validUntil}` : ""}`],
                     ["Limits", `${limitText(limits.users)} users · ${limitText(limits.active_jobs)} active jobs`],
                     ["Colours", `${primary} · ${secondary}`],

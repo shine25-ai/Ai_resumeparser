@@ -27,30 +27,97 @@ import {
   fetchCompanyDashboard,
   type CompanyDashboardData,
 } from "../utils/analyticsApi";
+import {
+  getDashboardDistributions,
+  getDashboardPipeline,
+  type DashboardFilterQuery,
+} from "../utils/Api";
 import { allowed, getStoredUser } from "../components/shell/navigation";
+import CandidateMixCard, { type DistributionSlice } from "../components/dashboard/CandidateMixCard";
+
+function renderChangePct(pct: number | null | undefined, invertPositive = false) {
+  if (pct === null || pct === undefined || Number.isNaN(pct)) return null;
+  const isPositive = invertPositive ? pct <= 0 : pct >= 0;
+  const colorClass = pct === 0 ? "text-slate-500" : isPositive ? "text-emerald-600" : "text-rose-600";
+  const prefix = pct > 0 ? "+" : "";
+  return (
+    <div className={`flex items-center gap-1 text-[11px] font-semibold mt-2 ${colorClass}`}>
+      {pct < 0 ? <TrendingDown size={12} /> : <TrendingUp size={12} />}
+      <span>
+        {prefix}
+        {pct}%
+      </span>
+    </div>
+  );
+}
+
+function buildDistributionQuery(rangeDays: number): DashboardFilterQuery {
+  const tzOffset = new Date().getTimezoneOffset();
+  if (rangeDays === 7) return { dateRange: "7d", tzOffset };
+  if (rangeDays === 30) return { dateRange: "30d", tzOffset };
+  if (rangeDays === 90) return { dateRange: "90d", tzOffset };
+  const end = new Date();
+  const start = new Date(end.getTime() - rangeDays * 86_400_000);
+  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  return { dateRange: "custom", startDate: fmt(start), endDate: fmt(end), tzOffset };
+}
 
 export default function CompanyDashboard() {
   const navigate = useNavigate();
   const [days, setDays] = useState<number>(30);
   const [loading, setLoading] = useState<boolean>(true);
   const [data, setData] = useState<CompanyDashboardData | null>(null);
+  const [statusMix, setStatusMix] = useState<DistributionSlice[]>([]);
+  const [seniorityMix, setSeniorityMix] = useState<DistributionSlice[]>([]);
+  const [domainMix, setDomainMix] = useState<DistributionSlice[]>([]);
+  const [mixLoading, setMixLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   const currentUser = getStoredUser();
-  const userCompany = currentUser?.company_name || "ShineLogics";
+  const userCompany = currentUser?.company_name || "";
   const canCreateJob = allowed(currentUser, "jobs:create");
 
   const loadData = async (rangeDays: number) => {
     setLoading(true);
+    setMixLoading(true);
     setError(null);
-    try {
-      const res = await fetchCompanyDashboard(rangeDays);
-      setData(res);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load company dashboard");
-    } finally {
-      setLoading(false);
+    const distQuery = buildDistributionQuery(rangeDays);
+    const [dashRes, distRes, pipeRes] = await Promise.allSettled([
+      fetchCompanyDashboard(rangeDays),
+      getDashboardDistributions(distQuery),
+      getDashboardPipeline(distQuery),
+    ]);
+
+    if (dashRes.status === "fulfilled") {
+      setData(dashRes.value);
+    } else {
+      setError((dashRes.reason as any)?.message || "Failed to load company dashboard");
     }
+
+    if (distRes.status === "fulfilled") {
+      const d = distRes.value || {};
+      setSeniorityMix(Array.isArray(d.seniorityDistribution) ? d.seniorityDistribution : []);
+      setDomainMix(Array.isArray(d.domainDistribution) ? d.domainDistribution : []);
+      const inlineStatus = d.statusData || d.statusDistribution;
+      if (Array.isArray(inlineStatus)) {
+        setStatusMix(inlineStatus);
+      } else if (pipeRes.status === "fulfilled") {
+        setStatusMix(Array.isArray(pipeRes.value?.statusData) ? pipeRes.value.statusData : []);
+      } else {
+        setStatusMix([]);
+      }
+    } else {
+      setSeniorityMix([]);
+      setDomainMix([]);
+      if (pipeRes.status === "fulfilled") {
+        setStatusMix(Array.isArray(pipeRes.value?.statusData) ? pipeRes.value.statusData : []);
+      } else {
+        setStatusMix([]);
+      }
+    }
+
+    setLoading(false);
+    setMixLoading(false);
   };
 
   useEffect(() => {
@@ -74,7 +141,7 @@ export default function CompanyDashboard() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Company Dashboard – {userCompany}
+            Company Dashboard{userCompany ? ` – ${userCompany}` : ""}
           </h1>
           <p className="text-xs text-slate-500 mt-1">
             Recruitment overview, hiring progress and key metrics
@@ -134,12 +201,9 @@ export default function CompanyDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.active_jobs.value?.toLocaleString() ?? 86}
+            {kpis?.active_jobs?.value != null ? kpis.active_jobs.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.active_jobs.change_pct ?? 12.5}%</span>
-          </div>
+          {renderChangePct(kpis?.active_jobs?.change_pct)}
         </div>
 
         {/* Card 2: Total Candidates */}
@@ -151,12 +215,9 @@ export default function CompanyDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.total_candidates.value?.toLocaleString() ?? "2,340"}
+            {kpis?.total_candidates?.value != null ? kpis.total_candidates.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.total_candidates.change_pct ?? 18.7}%</span>
-          </div>
+          {renderChangePct(kpis?.total_candidates?.change_pct)}
         </div>
 
         {/* Card 3: New Applications */}
@@ -168,12 +229,9 @@ export default function CompanyDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.new_applications.value?.toLocaleString() ?? 320}
+            {kpis?.new_applications?.value != null ? kpis.new_applications.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.new_applications.change_pct ?? 24.0}%</span>
-          </div>
+          {renderChangePct(kpis?.new_applications?.change_pct)}
         </div>
 
         {/* Card 4: Interviews */}
@@ -185,12 +243,9 @@ export default function CompanyDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.interviews.value?.toLocaleString() ?? 186}
+            {kpis?.interviews?.value != null ? kpis.interviews.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.interviews.change_pct ?? 16.3}%</span>
-          </div>
+          {renderChangePct(kpis?.interviews?.change_pct)}
         </div>
 
         {/* Card 5: Hires (Selected) */}
@@ -202,12 +257,9 @@ export default function CompanyDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.hires.value?.toLocaleString() ?? 48}
+            {kpis?.hires?.value != null ? kpis.hires.value.toLocaleString() : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingUp size={12} />
-            <span>+{kpis?.hires.change_pct ?? 20.0}%</span>
-          </div>
+          {renderChangePct(kpis?.hires?.change_pct)}
         </div>
 
         {/* Card 6: Avg. Time to Hire */}
@@ -219,12 +271,9 @@ export default function CompanyDashboard() {
             </div>
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.avg_time_to_hire.value_days ?? 24} Days
+            {kpis?.avg_time_to_hire?.value_days != null ? `${kpis.avg_time_to_hire.value_days} Days` : "—"}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 mt-2">
-            <TrendingDown size={12} />
-            <span>{kpis?.avg_time_to_hire.change_pct ?? -18.2}%</span>
-          </div>
+          {renderChangePct(kpis?.avg_time_to_hire?.change_pct, true)}
         </div>
       </div>
 
@@ -241,40 +290,40 @@ export default function CompanyDashboard() {
             </h2>
           </div>
 
-          <div className="space-y-3 py-2">
-            {(data?.funnel || [
-              { stage: "Applications", count: 2340, percentage: 100 },
-              { stage: "Screened", count: 1620, percentage: 69.2 },
-              { stage: "Shortlisted", count: 520, percentage: 22.2 },
-              { stage: "Interviewed", count: 320, percentage: 13.7 },
-              { stage: "Selected", count: 48, percentage: 2.1 },
-            ]).map((step, idx) => {
-              const bgColors = [
-                "bg-blue-600",
-                "bg-teal-500",
-                "bg-emerald-500",
-                "bg-amber-500",
-                "bg-orange-500",
-              ];
-              const bg = bgColors[idx % bgColors.length];
-              return (
-                <div key={step.stage} className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                    <span>{step.stage}</span>
-                    <span className="text-slate-900 font-bold">
-                      {step.count.toLocaleString()} ({step.percentage}%)
-                    </span>
+          {!data?.funnel || data.funnel.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400">
+              No funnel data recorded yet.
+            </div>
+          ) : (
+            <div className="space-y-3 py-2">
+              {data.funnel.map((step, idx) => {
+                const bgColors = [
+                  "bg-blue-600",
+                  "bg-teal-500",
+                  "bg-emerald-500",
+                  "bg-amber-500",
+                  "bg-orange-500",
+                ];
+                const bg = bgColors[idx % bgColors.length];
+                return (
+                  <div key={step.stage} className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                      <span>{step.stage}</span>
+                      <span className="text-slate-900 font-bold">
+                        {step.count.toLocaleString()} ({step.percentage}%)
+                      </span>
+                    </div>
+                    <div className="w-full bg-slate-100 rounded-full h-3.5 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${bg} transition-all duration-500`}
+                        style={{ width: `${step.percentage > 0 ? Math.max(6, step.percentage) : 0}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="w-full bg-slate-100 rounded-full h-3.5 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${bg} transition-all duration-500`}
-                      style={{ width: `${Math.max(6, step.percentage)}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           <div className="text-[11px] text-slate-400 text-center pt-2 border-t border-slate-100">
             Conversion stages for all open job requirements
@@ -301,23 +350,37 @@ export default function CompanyDashboard() {
             </div>
           </div>
 
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={data?.recruitment_trend || []} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="date" tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                <YAxis tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: "#ffffff", borderRadius: "8px", border: "1px solid #e2e8f0", fontSize: "12px" }}
-                />
-                <Line type="monotone" dataKey="applications" stroke="#10b981" strokeWidth={2.5} dot={{ r: 3 }} name="Applications" />
-                <Line type="monotone" dataKey="interviews" stroke="#3b82f6" strokeWidth={2.5} dot={{ r: 3 }} name="Interviews" />
-                <Line type="monotone" dataKey="hires" stroke="#8b5cf6" strokeWidth={2.5} dot={{ r: 3 }} name="Hires" />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          {!data?.recruitment_trend || data.recruitment_trend.length === 0 ? (
+            <div className="h-64 flex items-center justify-center text-xs text-slate-400 text-center">
+              No recruitment trend data recorded for this period yet.
+            </div>
+          ) : (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={data.recruitment_trend} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                  <XAxis dataKey="date" tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
+                  <YAxis tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: "#ffffff", borderRadius: "8px", border: "1px solid #e2e8f0", fontSize: "12px" }}
+                  />
+                  <Line type="monotone" dataKey="applications" stroke="#10b981" strokeWidth={2.5} dot={{ r: 3 }} name="Applications" />
+                  <Line type="monotone" dataKey="interviews" stroke="#3b82f6" strokeWidth={2.5} dot={{ r: 3 }} name="Interviews" />
+                  <Line type="monotone" dataKey="hires" stroke="#8b5cf6" strokeWidth={2.5} dot={{ r: 3 }} name="Hires" />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* ── Candidate Mix Card (Status, Seniority, Domain) ─────────── */}
+      <CandidateMixCard
+        statusData={statusMix}
+        seniorityDistribution={seniorityMix}
+        domainDistribution={domainMix}
+        loading={mixLoading}
+      />
 
       {/* ── Row 3: Recent Job Openings + Upcoming Interviews + Recent Candidates ── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -337,7 +400,7 @@ export default function CompanyDashboard() {
               </button>
             </div>
 
-            {data?.recent_jobs?.length === 0 ? (
+            {!data?.recent_jobs || data.recent_jobs.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-400">
                 No active job openings yet.
               </div>
@@ -351,13 +414,7 @@ export default function CompanyDashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
-                  {(data?.recent_jobs || [
-                    { id: "1", title: "Senior Java Developer", applicants: 245, status: "Active" },
-                    { id: "2", title: "Data Engineer (Databricks)", applicants: 128, status: "Active" },
-                    { id: "3", title: "UI/UX Designer", applicants: 76, status: "Active" },
-                    { id: "4", title: "QA Automation Engineer", applicants: 64, status: "Active" },
-                    { id: "5", title: "DevOps Engineer", applicants: 52, status: "Active" },
-                  ]).map((j) => (
+                  {data.recent_jobs.map((j) => (
                     <tr key={j.id} className="hover:bg-slate-50/70 transition">
                       <td className="py-2.5 font-bold text-slate-900 pr-2">{j.title}</td>
                       <td className="py-2.5 text-center font-semibold text-slate-700">{j.applicants}</td>
@@ -390,18 +447,13 @@ export default function CompanyDashboard() {
               </button>
             </div>
 
-            {data?.upcoming_interviews?.length === 0 ? (
+            {!data?.upcoming_interviews || data.upcoming_interviews.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-400">
                 No upcoming interviews scheduled.
               </div>
             ) : (
               <div className="space-y-3">
-                {(data?.upcoming_interviews || [
-                  { id: "1", date_badge: "Apr 20", job_title: "Senior Java Developer", time_window: "10:00 AM – 11:00 AM", panel_label: "Panel (3)" },
-                  { id: "2", date_badge: "Apr 20", job_title: "Data Engineer", time_window: "11:30 AM – 12:30 PM", panel_label: "Panel (2)" },
-                  { id: "3", date_badge: "Apr 21", job_title: "UI/UX Designer", time_window: "02:00 PM – 03:00 PM", panel_label: "Panel (2)" },
-                  { id: "4", date_badge: "Apr 21", job_title: "QA Automation Engineer", time_window: "04:00 PM – 05:00 PM", panel_label: "Panel (3)" },
-                ]).map((inv) => (
+                {data.upcoming_interviews.map((inv) => (
                   <div key={inv.id} className="flex items-center justify-between p-2.5 rounded-lg border border-slate-100 hover:border-slate-200 transition bg-slate-50/50">
                     <div className="flex items-center gap-3">
                       <div className="bg-blue-50 border border-blue-200 text-blue-700 font-bold text-[11px] rounded-lg px-2 py-1 text-center leading-tight">
