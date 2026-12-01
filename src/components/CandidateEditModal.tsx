@@ -3,6 +3,7 @@ import {
   X, Save, Edit3, User, Briefcase, Brain, Layers, Info
 } from "lucide-react";
 import { getResumeById, getResumeCategories, updateResume } from "../utils/Api";
+import { fetchCandidate360, updateCandidate, type Candidate360Data } from "../utils/candidatesApi";
 
 interface CandidateEditModalProps {
   isOpen: boolean;
@@ -21,6 +22,8 @@ export const CandidateEditModal: React.FC<CandidateEditModalProps> = ({
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
+  const [resolvedCandidateId, setResolvedCandidateId] = useState<string | null>(null);
+  const [resolvedResumeId, setResolvedResumeId] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen && categoryOptions.length === 0) getResumeCategories().then(setCategoryOptions);
@@ -89,40 +92,74 @@ export const CandidateEditModal: React.FC<CandidateEditModalProps> = ({
     try {
       setLoading(true);
       setError(null);
-      const data = await getResumeById(candidateId);
+
+      let c360: Candidate360Data | null = null;
+      let data: any = null;
+      let nextCandidateId: string | null = null;
+      let nextResumeId: string | null = null;
+
+      try {
+        c360 = await fetchCandidate360(candidateId);
+        nextCandidateId = c360.id;
+        const primaryDoc = c360.documents?.[0];
+        if (primaryDoc?.id) {
+          nextResumeId = primaryDoc.id;
+          data = (await getResumeById(primaryDoc.id).catch(() => null)) || primaryDoc;
+        }
+      } catch {
+        data = await getResumeById(candidateId);
+        nextResumeId = candidateId;
+      }
+
+      setResolvedCandidateId(nextCandidateId);
+      setResolvedResumeId(nextResumeId);
+
       const parsed = data?.parsed_data || {};
       const evalData = data?.ai_evaluation || {};
       const hrUpdatesList = data?.hr_updates || [];
       const latestHr = hrUpdatesList.length > 0 ? hrUpdatesList[hrUpdatesList.length - 1] : null;
 
-      const personality = evalData.personality_analysis || {};
+      const personality = evalData.personality_analysis || c360?.ai_insights?.personality || {};
       const careerAnalysis = evalData.career_analysis || {};
+      const rawProjects = Array.isArray(parsed.projects) && parsed.projects.length > 0
+        ? parsed.projects
+        : (Array.isArray(c360?.projects) ? c360.projects : []);
+      const normalizedProjects = rawProjects.map((proj: any) => ({
+        ...proj,
+        tech_stack: Array.isArray(proj?.tech_stack)
+          ? proj.tech_stack
+          : (Array.isArray(proj?.technologies) ? proj.technologies : []),
+      }));
+
+      const resolvedExp = c360?.total_experience_years ?? parsed.total_experience_years;
 
       setForm({
         // Resume Metadata
-        candidate_id: data.candidate_id || "",
-        status: data.status || "PARSED",
-        resume_source: data.resume_source || "",
-        resume_source_informer_name: data.resume_source_informer_name || "",
-        category: data.category || "",
-        original_filename: data.original_filename || data.filename || "",
-        s3_url: data.s3_url || "",
+        candidate_id: c360?.candidate_id_display || data?.candidate_id || c360?.id || "",
+        status: data?.status || "PARSED",
+        resume_source: data?.resume_source || c360?.source || "",
+        resume_source_informer_name: data?.resume_source_informer_name || "",
+        category: data?.category ?? c360?.category ?? "",
+        original_filename: data?.original_filename || data?.filename || "",
+        s3_url: data?.s3_url || "",
 
         // Personal Info
-        full_name: parsed.full_name || parsed.name || "",
-        email: parsed.email ? String(parsed.email).replace(/\s+/g, "") : "",
-        phone: parsed.phone || "",
-        location: parsed.location || "",
-        designation: parsed.designation || parsed.role || "",
+        full_name: c360?.full_name || parsed.full_name || parsed.name || "",
+        email: (c360?.email || parsed.email) ? String(c360?.email || parsed.email).replace(/\s+/g, "") : "",
+        phone: c360?.phone || parsed.phone || "",
+        location: c360?.location || parsed.location || "",
+        designation: c360?.current_role || parsed.designation || parsed.role || "",
         summary: parsed.summary || "",
-        total_experience_years: parsed.total_experience_years !== undefined && parsed.total_experience_years !== null ? String(parsed.total_experience_years) : "",
+        total_experience_years: resolvedExp !== undefined && resolvedExp !== null ? String(resolvedExp) : "",
         years_of_experience: parsed.years_of_experience !== undefined && parsed.years_of_experience !== null ? String(parsed.years_of_experience) : "",
         experience_level: parsed.experience_level || evalData.experience_level || "",
-        linkedin: parsed.linkedin || "",
+        linkedin: c360?.linkedin || parsed.linkedin || "",
         github: parsed.github || "",
 
         // Skills Matrix (String Arrays)
-        primary_skills: Array.isArray(parsed.primary_skills) ? parsed.primary_skills : [],
+        primary_skills: Array.isArray(parsed.primary_skills)
+          ? parsed.primary_skills
+          : (Array.isArray(c360?.skills) ? c360.skills : []),
         frameworks: Array.isArray(parsed.frameworks) ? parsed.frameworks : [],
         databases: Array.isArray(parsed.databases) ? parsed.databases : [],
         cloud_tech: Array.isArray(parsed.cloud_tech) ? parsed.cloud_tech : [],
@@ -131,13 +168,15 @@ export const CandidateEditModal: React.FC<CandidateEditModalProps> = ({
         // Structured Arrays
         experience: Array.isArray(parsed.experience) ? parsed.experience : [],
         education: Array.isArray(parsed.education) ? parsed.education : [],
-        projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+        projects: normalizedProjects,
         certifications: Array.isArray(parsed.certifications) ? parsed.certifications : [],
 
         // AI Evaluation & Strengths
         ai_technical_score: evalData.ai_technical_score !== undefined ? String(evalData.ai_technical_score) : "",
         ai_recommendation: evalData.recommendation || "",
-        skill_strengths: Array.isArray(evalData.skill_strengths) ? evalData.skill_strengths : [],
+        skill_strengths: Array.isArray(evalData.skill_strengths)
+          ? evalData.skill_strengths
+          : (Array.isArray(c360?.ai_insights?.strengths) ? c360.ai_insights.strengths : []),
 
         // HR & Personality
         leadership_score: String(latestHr?.leadership_score ?? personality.leadership ?? ""),
@@ -147,10 +186,10 @@ export const CandidateEditModal: React.FC<CandidateEditModalProps> = ({
         problem_solving: String(latestHr?.problem_solving ?? personality.problem_solving ?? ""),
         recommended_upskilling: Array.isArray(latestHr?.recommended_upskilling)
           ? latestHr.recommended_upskilling
-          : (careerAnalysis.recommended_upskilling || []),
+          : (careerAnalysis.recommended_upskilling || c360?.ai_insights?.upskilling || []),
         skill_weaknesses: Array.isArray(latestHr?.skill_weaknesses)
           ? latestHr.skill_weaknesses
-          : (evalData.skill_weaknesses || []),
+          : (evalData.skill_weaknesses || c360?.ai_insights?.red_flags || []),
       });
     } catch (err: any) {
       console.error("Failed to fetch candidate details for edit:", err);
@@ -168,48 +207,87 @@ export const CandidateEditModal: React.FC<CandidateEditModalProps> = ({
       setSaving(true);
       setError(null);
 
-      const payload: any = {
-        status: form.status,
-        // Empty strings clear the value on the server.
-        resume_source: form.resume_source,
-        resume_source_informer_name: form.resume_source_informer_name,
-        category: form.category,
-        parsed_data: {
-          full_name: form.full_name,
-          name: form.full_name,
-          email: form.email,
-          phone: form.phone,
-          location: form.location,
-          designation: form.designation,
-          role: form.designation,
-          summary: form.summary,
-          linkedin: form.linkedin,
-          github: form.github,
-          experience_level: form.experience_level || undefined,
-          total_experience_years: form.total_experience_years !== "" ? Number(form.total_experience_years) : undefined,
-          years_of_experience: form.years_of_experience !== "" ? Number(form.years_of_experience) : undefined,
-          primary_skills: form.primary_skills,
-          frameworks: form.frameworks,
-          databases: form.databases,
-          cloud_tech: form.cloud_tech,
-          skills: form.other_skills,
-          experience: form.experience,
-          education: form.education,
-          projects: form.projects,
-          certifications: form.certifications,
-        },
-        hr_update: {
-          leadership_score: form.leadership_score !== "" ? Number(form.leadership_score) : undefined,
-          team_player: form.team_player !== "" ? Number(form.team_player) : undefined,
-          job_hopping_risk: form.job_hopping_risk !== "" ? Number(form.job_hopping_risk) : undefined,
-          communication: form.communication !== "" ? Number(form.communication) : undefined,
-          problem_solving: form.problem_solving !== "" ? Number(form.problem_solving) : undefined,
-          recommended_upskilling: form.recommended_upskilling,
-          skill_weaknesses: form.skill_weaknesses,
-        },
-      };
+      const combinedSkills = Array.from(
+        new Set(
+          [
+            ...form.primary_skills,
+            ...form.frameworks,
+            ...form.databases,
+            ...form.cloud_tech,
+            ...form.other_skills,
+          ]
+            .map((s) => String(s).trim())
+            .filter(Boolean)
+        )
+      );
 
-      await updateResume(candidateId, payload);
+      if (resolvedCandidateId) {
+        await updateCandidate(resolvedCandidateId, {
+          full_name: form.full_name.trim(),
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          location: form.location.trim(),
+          current_role: form.designation.trim(),
+          total_experience_years:
+            form.total_experience_years !== "" ? Number(form.total_experience_years) : null,
+          linkedin: form.linkedin.trim(),
+          skills: combinedSkills,
+        });
+      }
+
+      if (resolvedResumeId) {
+        const resumePayload: any = {
+          status: form.status,
+          // Empty strings clear the value on the server.
+          resume_source: form.resume_source,
+          resume_source_informer_name: form.resume_source_informer_name,
+          category: form.category,
+          parsed_data: {
+            full_name: form.full_name,
+            name: form.full_name,
+            email: form.email,
+            phone: form.phone,
+            location: form.location,
+            designation: form.designation,
+            role: form.designation,
+            current_role: form.designation,
+            summary: form.summary,
+            linkedin: form.linkedin,
+            github: form.github,
+            experience_level: form.experience_level || undefined,
+            total_experience_years: form.total_experience_years !== "" ? Number(form.total_experience_years) : undefined,
+            years_of_experience: form.years_of_experience !== "" ? Number(form.years_of_experience) : undefined,
+            primary_skills: form.primary_skills,
+            frameworks: form.frameworks,
+            databases: form.databases,
+            cloud_tech: form.cloud_tech,
+            skills: form.other_skills,
+            experience: form.experience,
+            education: form.education,
+            projects: form.projects,
+            certifications: form.certifications,
+          },
+          hr_update: {
+            leadership_score: form.leadership_score !== "" ? Number(form.leadership_score) : undefined,
+            team_player: form.team_player !== "" ? Number(form.team_player) : undefined,
+            job_hopping_risk: form.job_hopping_risk !== "" ? Number(form.job_hopping_risk) : undefined,
+            communication: form.communication !== "" ? Number(form.communication) : undefined,
+            problem_solving: form.problem_solving !== "" ? Number(form.problem_solving) : undefined,
+            recommended_upskilling: form.recommended_upskilling,
+            skill_weaknesses: form.skill_weaknesses,
+          },
+        };
+
+        try {
+          await updateResume(resolvedResumeId, resumePayload);
+        } catch (resumeErr: any) {
+          const msg = String(resumeErr?.message || "").toLowerCase();
+          if (!resolvedCandidateId || !msg.includes("not found")) {
+            throw resumeErr;
+          }
+        }
+      }
+
       if (onSuccess) onSuccess();
       onClose();
     } catch (err: any) {
