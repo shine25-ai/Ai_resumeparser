@@ -87,6 +87,9 @@ interface SingleCandidateFeedbackForm {
 // The panel shows an empty "Client Evaluator 1" / "Interviewer 1" row so people can fill it in.
 // Rows nobody filled in (no person, rating, comments or verdict) are not saved; they used to be
 // stored as if a client or interviewer had given feedback.
+/** Comma-separated text (while typing) or a list (loaded) -> a clean list for saving. */
+const toList = (v: unknown): string[] =>
+  Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : [];
 const hasPerson = (id?: string, email?: string) => !!(id || (email && email.trim()));
 const isFilledClient = (c: ClientFeedbackItem) =>
   hasPerson(c.client_id, c.client_email) ||
@@ -764,7 +767,7 @@ export const BulkFeedbackModal: React.FC<BulkFeedbackModalProps> = ({
           strengths: f.strengths ? f.strengths.split(",").map((s) => s.trim()).filter(Boolean) : [],
           weaknesses: f.weaknesses ? f.weaknesses.split(",").map((s) => s.trim()).filter(Boolean) : [],
           recommendation: f.recommendation || undefined,
-          interviewers: (finalInterviewersList || []).filter(isFilledInterviewer),
+          interviewers: (finalInterviewersList || []).filter(isFilledInterviewer).map((i) => ({ ...i, strengths: toList(i.strengths), weaknesses: toList(i.weaknesses) })),
 
           client_name: f.client_name || undefined,
           client_rating: f.client_rating ? Number(f.client_rating) : undefined,
@@ -774,7 +777,7 @@ export const BulkFeedbackModal: React.FC<BulkFeedbackModalProps> = ({
           client_recommendation: f.client_recommendation || undefined,
           client_notes: f.client_notes || undefined,
           client_feedback_date: f.client_feedback_date || undefined,
-          clients: (finalClientsList || []).filter(isFilledClient),
+          clients: (finalClientsList || []).filter(isFilledClient).map((c) => ({ ...c, client_strengths: toList(c.client_strengths), client_weaknesses: toList(c.client_weaknesses) })),
 
           skill_ratings: f.skill_ratings,
           category_scores: f.category_scores,
@@ -1550,8 +1553,8 @@ export const BulkFeedbackModal: React.FC<BulkFeedbackModalProps> = ({
                                     type="text"
                                     value={interviewer.strengths ? (Array.isArray(interviewer.strengths) ? interviewer.strengths.join(", ") : interviewer.strengths) : ""}
                                     onChange={(e) => {
-                                      const list = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                                      handleInterviewerItemChange(intIdx, "strengths", list);
+                                      // Keep the text as typed; it is split into a list when saving
+                                      handleInterviewerItemChange(intIdx, "strengths", e.target.value);
                                     }}
                                     placeholder="e.g. Problem Solving, React, System Design"
                                     className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3.5 text-xs font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-2xs"
@@ -1566,8 +1569,8 @@ export const BulkFeedbackModal: React.FC<BulkFeedbackModalProps> = ({
                                     type="text"
                                     value={interviewer.weaknesses ? (Array.isArray(interviewer.weaknesses) ? interviewer.weaknesses.join(", ") : interviewer.weaknesses) : ""}
                                     onChange={(e) => {
-                                      const list = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                                      handleInterviewerItemChange(intIdx, "weaknesses", list);
+                                      // Keep the text as typed; it is split into a list when saving
+                                      handleInterviewerItemChange(intIdx, "weaknesses", e.target.value);
                                     }}
                                     placeholder="e.g. System Design edge cases, Scalability"
                                     className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3.5 text-xs font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-2xs"
@@ -1834,8 +1837,8 @@ export const BulkFeedbackModal: React.FC<BulkFeedbackModalProps> = ({
                                     type="text"
                                     value={client.client_strengths ? (Array.isArray(client.client_strengths) ? client.client_strengths.join(", ") : client.client_strengths) : ""}
                                     onChange={(e) => {
-                                      const list = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                                      handleClientItemChange(clientIdx, "client_strengths", list);
+                                      // Keep the text as typed; it is split into a list when saving
+                                      handleClientItemChange(clientIdx, "client_strengths", e.target.value);
                                     }}
                                     placeholder="e.g. Domain knowledge, Communication"
                                     className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3.5 text-xs font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 shadow-2xs"
@@ -1850,8 +1853,8 @@ export const BulkFeedbackModal: React.FC<BulkFeedbackModalProps> = ({
                                     type="text"
                                     value={client.client_weaknesses ? (Array.isArray(client.client_weaknesses) ? client.client_weaknesses.join(", ") : client.client_weaknesses) : ""}
                                     onChange={(e) => {
-                                      const list = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                                      handleClientItemChange(clientIdx, "client_weaknesses", list);
+                                      // Keep the text as typed; it is split into a list when saving
+                                      handleClientItemChange(clientIdx, "client_weaknesses", e.target.value);
                                     }}
                                     placeholder="e.g. English fluency, Industry tooling"
                                     className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3.5 text-xs font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 shadow-2xs"

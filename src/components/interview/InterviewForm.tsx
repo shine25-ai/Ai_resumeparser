@@ -9,6 +9,7 @@ import {
 } from "../../utils/Api";
 import type { CandidateInterviewItem } from "../../types/interview";
 import { useFeedback } from "../ui/Feedback";
+import { fetchJobOpenings, type JobOpening } from "../../utils/jobsApi";
 
 /**
  * The one form for booking an interview. It replaces the separate Schedule, Edit,
@@ -120,6 +121,9 @@ export function InterviewForm({ mode, isOpen, onClose, onSaved, interview, candi
   const [candidateEmail, setCandidateEmail] = useState("");
   const [resumeId, setResumeId] = useState("");
   const [jobTitle, setJobTitle] = useState("");
+  // The job opening the interview is for; picking one from the list links the interview (and the candidate) to it
+  const [jobId, setJobId] = useState("");
+  const [jobs, setJobs] = useState<JobOpening[]>([]);
   const [typeCode, setTypeCode] = useState("");
   const [typeId, setTypeId] = useState("");
   const [round, setRound] = useState(1);
@@ -165,6 +169,7 @@ export function InterviewForm({ mode, isOpen, onClose, onSaved, interview, candi
     if (!isOpen) return;
     getInterviewTypes().then((t) => setTypes(Array.isArray(t) ? t : [])).catch(() => setTypes([]));
     getUsers().then((u) => setUsers(Array.isArray(u) ? u : (u as any)?.users || [])).catch(() => setUsers([]));
+    fetchJobOpenings().then((j) => setJobs(Array.isArray(j) ? j : [])).catch(() => setJobs([]));
     if (mode === "schedule" && !candidate) {
       getResumes({ page: 1, limit: 100 })
         .then((data: any) => setResumes(Array.isArray(data) ? data : data?.resumes || data?.data?.resumes || []))
@@ -181,6 +186,7 @@ export function InterviewForm({ mode, isOpen, onClose, onSaved, interview, candi
     setCandidateEmail(src?.candidate_email || candidate?.candidate_email || "");
     setResumeId(src?.resume_id || candidate?.resume_id || "");
     setJobTitle(src?.job_title || candidate?.job_title || bulkJobTitle || "");
+    setJobId(src?.job_id || "");
     setTypeCode(mode === "next-round" ? "" : src?.interview_type || "");
     setTypeId(mode === "next-round" ? "" : src?.interview_type_id || "");
     setRound(mode === "next-round" ? (src?.round_number || 1) + 1 : src?.round_number || 1);
@@ -219,6 +225,23 @@ export function InterviewForm({ mode, isOpen, onClose, onSaved, interview, candi
     typeCode && !activeTypes.some((t) => t.code === typeCode)
       ? [...activeTypes, { id: typeId, code: typeCode, name: typeCode.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) }]
       : activeTypes;
+
+  // A job title that matches an open job links to it (also for titles filled in before the jobs loaded)
+  const openJobs = useMemo(() => jobs.filter((j) => !["CLOSED", "ARCHIVED"].includes(String(j.status).toUpperCase())), [jobs]);
+  const jobByTitle = (title: string) => {
+    const t = title.trim().toLowerCase();
+    return t ? openJobs.find((j) => j.title.trim().toLowerCase() === t) : undefined;
+  };
+  useEffect(() => {
+    if (!isOpen || jobId || !jobTitle.trim()) return;
+    const match = jobByTitle(jobTitle);
+    if (match) setJobId(match.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, openJobs]);
+  const onJobTitleChange = (value: string) => {
+    setJobTitle(value);
+    setJobId(jobByTitle(value)?.id || "");
+  };
 
   // Next round: ask the server which round number comes next for this type
   useEffect(() => {
@@ -385,7 +408,7 @@ export function InterviewForm({ mode, isOpen, onClose, onSaved, interview, candi
         }
         toast(`Rescheduled ${interview.candidate_name} to ${date}, ${to12Hour(time)}.`, "success");
       } else if (mode === "edit" && interview) {
-        await updateInterview(interview.id, { ...slot, candidate_name: candidateName, job_title: jobTitle.trim(), status: status as InterviewItem["status"] });
+        await updateInterview(interview.id, { ...slot, candidate_name: candidateName, job_title: jobTitle.trim(), ...(jobId ? { job_id: jobId } : {}), status: status as InterviewItem["status"] });
         toast("Interview updated.", "success");
       } else if (mode === "bulk") {
         const busyIds = new Set(busyCandidates.map((b) => b.id));
@@ -394,7 +417,7 @@ export function InterviewForm({ mode, isOpen, onClose, onSaved, interview, candi
           toast("Every selected candidate already has an open interview.", "warning");
           return;
         }
-        await batchCreateInterviews({ ...slot, candidates: targets, job_title: jobTitle.trim() });
+        await batchCreateInterviews({ ...slot, candidates: targets, job_title: jobTitle.trim(), job_id: jobId || undefined });
         toast(
           `Scheduled ${targets.length} interview${targets.length === 1 ? "" : "s"}.` +
             (busyCandidates.length ? ` Skipped ${busyCandidates.length} with an open interview.` : ""),
@@ -409,7 +432,7 @@ export function InterviewForm({ mode, isOpen, onClose, onSaved, interview, candi
           candidate_name: candidateName.trim(),
           candidate_email: candidateEmail.trim() || undefined,
           resume_id: resumeId || undefined,
-          job_id: interview?.job_id,
+          job_id: jobId || interview?.job_id,
           job_title: jobTitle.trim(),
           final_fit_salary: interview?.final_fit_salary,
           joining_date: interview?.joining_date,
@@ -513,7 +536,15 @@ export function InterviewForm({ mode, isOpen, onClose, onSaved, interview, candi
               )}
               <div className={candidateFixed ? "sm:col-span-2" : ""}>
                 <label htmlFor="if-job" className={labelClass}>Job title *</label>
-                <input id="if-job" value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} placeholder="e.g. React Engineer" className={inputClass} />
+                <input id="if-job" list="if-job-openings" value={jobTitle} onChange={(e) => onJobTitleChange(e.target.value)} placeholder="Pick a job opening or type a title" className={inputClass} />
+                <datalist id="if-job-openings">
+                  {openJobs.map((j) => (
+                    <option key={j.id} value={j.title}>{[j.code, j.department, j.location].filter(Boolean).join(" · ")}</option>
+                  ))}
+                </datalist>
+                <p className={`mt-1 text-xs ${jobId ? "text-emerald-700" : "text-slate-500"}`}>
+                  {jobId ? "Linked to the job opening; the candidate appears on its pipeline." : "Not linked to a job opening. Pick one from the list to add the candidate to its pipeline."}
+                </p>
               </div>
               <div>
                 <label htmlFor="if-type" className={labelClass}>Interview type</label>
