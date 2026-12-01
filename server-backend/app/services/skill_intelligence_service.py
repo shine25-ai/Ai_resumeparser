@@ -272,13 +272,13 @@ class SkillIntelligenceService:
         person_keys = [k for k in dict.fromkeys([candidate_id, *(r.get("candidate_id") for r in resumes),
                                                 (candidate or {}).get("candidate_id_display")]) if k]
 
-        # 2. Gather resume skills
+        # 2. Gather resume skills (plus candidate profile skills when present or when no resume exists)
         resume_skills_data: Dict[str, Dict[str, Any]] = {}
         for r in resumes:
             parsed = r.get("parsed_data") or {}
             if resume_years_exp is None and parsed.get("total_experience_years") is not None:
                 resume_years_exp = parsed.get("total_experience_years")
-            skills_list = parsed.get("primary_skills") or parsed.get("skills") or []
+            skills_list = parsed.get("primary_skills") if parsed.get("primary_skills") is not None else (parsed.get("skills") or [])
             if isinstance(skills_list, str):
                 skills_list = [s.strip() for s in skills_list.split(",") if s.strip()]
             for s in skills_list:
@@ -290,6 +290,15 @@ class SkillIntelligenceService:
                     "years": resume_years_exp,
                     "score": calculate_resume_skill_score(resume_years_exp),
                 }
+        for s in ((candidate or {}).get("skills") or []):
+            norm_s, raw_s = SkillNormalizationEngine.normalize_skill(str(s))
+            if not norm_s or norm_s in resume_skills_data:
+                continue
+            resume_skills_data[norm_s] = {
+                "raw_name": raw_s,
+                "years": resume_years_exp,
+                "score": calculate_resume_skill_score(resume_years_exp),
+            }
 
         # 3. Gather interview ratings
         interview_ratings_data: Dict[str, Dict[str, Any]] = {}

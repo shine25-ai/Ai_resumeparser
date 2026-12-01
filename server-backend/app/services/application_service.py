@@ -41,7 +41,7 @@ from app.models.job_opening import (
     JobApplicationDocument,
 )
 from app.services.candidate_service import link_resume_to_candidate
-from app.utils.constants import JOB_APPLICATIONS_COLLECTION, RESUMES_COLLECTION
+from app.utils.constants import CANDIDATES_COLLECTION, JOB_APPLICATIONS_COLLECTION, RESUMES_COLLECTION
 from app.utils.helpers import sanitize_filename, utc_now
 
 DRAFTS_COLLECTION = "application_drafts"
@@ -396,11 +396,13 @@ class ApplicationService:
     # ── Candidate: resume draft ──────────────────────────────────────────────
 
     async def upload_resume(self, opening: Dict[str, Any], email: str, file: UploadFile) -> Dict[str, Any]:
+        from app.services.branding_service import get_allowed_resume_types
         from app.utils.validators import validate_uploaded_file
 
         if not file.filename:
             raise BadRequestError("Choose a resume file.")
-        content = await validate_uploaded_file(file)
+        allowed_types = await get_allowed_resume_types(self.db)
+        content = await validate_uploaded_file(file, allowed_extensions=allowed_types)
         name = sanitize_filename(file.filename)
         draft_id = secrets.token_urlsafe(16)
         os.makedirs(self.upload_dir, exist_ok=True)
@@ -643,8 +645,15 @@ class ApplicationService:
 
     async def list(
         self, job_id: str = "", review: str = "", q: str = "", page: int = 1, limit: int = 25, stage: str = "",
+        user: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         conditions: List[Dict[str, Any]] = []
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.db, user)
+            af = scope.application_filter()
+            if af:
+                conditions.append(af)
         if job_id:
             conditions.append({"opening_id": job_id})
         if review == REVIEW_PENDING:
@@ -709,7 +718,12 @@ class ApplicationService:
             "full_form": bool(form),
         }
 
-    async def get(self, application_id: str) -> Dict[str, Any]:
+    async def get(self, application_id: str, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.db, user)
+            if scope.scoped and not scope.allows_application(application_id):
+                raise NotFoundError("Application not found.")
         a = await self.applications.find_one({"id": application_id}, {"_id": 0})
         if not a:
             raise NotFoundError("Application not found.")
@@ -742,14 +756,14 @@ class ApplicationService:
     async def set_review(self, application_id: str, status: str, user: Dict[str, Any], note: str = "") -> Dict[str, Any]:
         if status not in (REVIEW_PENDING, REVIEW_DONE):
             raise BadRequestError("Review status must be pending or reviewed.")
-        await self.get(application_id)
+        await self.get(application_id, user=user)
         review = {"status": status, "by": user.get("full_name") or user.get("email"), "at": utc_now().isoformat(), "note": _t(note, 500)}
         await self._log(application_id, "reviewed" if status == REVIEW_DONE else "review reopened", user, review["note"], {"review": review})
-        return await self.get(application_id)
+        return await self.get(application_id, user=user)
 
     async def apply_corrections(self, application_id: str, fields: List[str], user: Dict[str, Any]) -> Dict[str, Any]:
         """Put what the candidate entered on their profile, for the chosen fields (recorded as an HR update)."""
-        a = await self.get(application_id)
+        a = await self.get(application_id, user=user)
         if not a["resume"] or not a["form"]:
             raise BadRequestError("There is nothing to copy for this application.")
         p = a["form"].get("personal") or {}
@@ -773,18 +787,31 @@ class ApplicationService:
         parsed = dict((resume or {}).get("parsed_data") or {})
         for k, v in sets.items():
             parsed[k.split(".", 1)[1]] = v
+        if "skills" in chosen and "skills" in parsed:
+            parsed["skills"] = parsed.get("primary_skills", [])
         await self.db[RESUMES_COLLECTION].update_one(
             {"id": resume_id},
             {"$set": {"parsed_data": parsed, "updated_at": utc_now().isoformat()},
              "$push": {"hr_updates": {"at": utc_now().isoformat(), "by": user.get("full_name") or user.get("email"),
                                       "fields": chosen, "note": f"From application {application_id}"}}},
         )
+        cand_id = a.get("candidate_id") or (resume or {}).get("candidate_ref")
+        if cand_id:
+            cand_updates: Dict[str, Any] = {}
+            for field in ("full_name", "phone", "location", "linkedin", "total_experience_years", "skills"):
+                if field in chosen:
+                    cand_updates[field] = values[field]
+            if cand_updates:
+                cand_updates["updated_at"] = utc_now().isoformat()
+                await self.db[CANDIDATES_COLLECTION].update_one({"id": cand_id}, {"$set": cand_updates})
+        from app.services.skill_intelligence_service import recalculate_skills_for
+        await recalculate_skills_for(self.db, cand_id, resume_id=resume_id)
         await self._log(application_id, "profile updated", user, ", ".join(chosen))
         return await self.get(application_id)
 
     async def reprocess(self, application_id: str, user: Dict[str, Any], background_tasks: BackgroundTasks) -> Dict[str, Any]:
         """Send the candidate's resume to the AI again (e.g. after the parser was improved or failed)."""
-        a = await self.get(application_id)
+        a = await self.get(application_id, user=user)
         resume = await self.db[RESUMES_COLLECTION].find_one({"id": (a.get("resume") or {}).get("id")})
         if not resume:
             raise BadRequestError("The resume for this application was merged into another profile; reprocess that profile.")

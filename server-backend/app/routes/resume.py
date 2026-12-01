@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.controllers.resume_controller import ResumeController
 from app.core.database import get_database
-from app.core.dependencies import require_access, get_current_active_user, is_admin_or_staff_user
+from app.core.dependencies import require_access, get_current_active_user, is_admin_or_staff_user, resolve_user_data_scope
 from app.repositories.resume_repository import ResumeRepository
 from app.schemas.resume import ResumeUpdateRequest
 from app.services.resume_service import ResumeService
@@ -243,10 +243,20 @@ async def export_resumes(
     name: Optional[str] = Query(None, description="Name filter"),
     email: Optional[str] = Query(None, description="Email filter"),
     role: Optional[str] = Query(None, description="Role filter"),
+    candidate_ids: Optional[str] = Query(None, description="Comma-separated candidate ids: export only these"),
     current_user: dict = Depends(get_current_active_user),
     controller: ResumeController = Depends(get_resume_controller),
+    db: AsyncIOMotorDatabase = Depends(get_database),
 ):
     is_admin = is_admin_or_staff(current_user)
+    # Hiring managers and interviewers only export the candidates they can see; a selection narrows it further.
+    allowed = None
+    scope = await resolve_user_data_scope(db, current_user)
+    if scope.scoped:
+        allowed = set(scope.candidate_ids)
+    if candidate_ids:
+        chosen = {c.strip() for c in candidate_ids.split(",") if c.strip()}
+        allowed = chosen if allowed is None else allowed & chosen
     return await controller.export_resumes(
         user_id=current_user["id"],
         export_format=format,
@@ -255,6 +265,7 @@ async def export_resumes(
         email=email,
         role=role,
         is_admin=is_admin,
+        allowed_candidate_ids=allowed,
     )
 
 

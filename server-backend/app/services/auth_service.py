@@ -49,15 +49,32 @@ class AuthService:
     async def _company(self, company_id: str):
         return await self.user_repo.db[COMPANIES_COLLECTION].find_one({"id": company_id})
 
-    def _issue_tokens(self, user: dict, company_id: Optional[str] = None) -> TokenResponse:
+    def _issue_tokens(
+        self,
+        user: dict,
+        company_id: Optional[str] = None,
+        expires_minutes: Optional[int] = None,
+    ) -> TokenResponse:
         """A super admin's token carries the company they are working in."""
         claims = {"company_id": company_id} if company_id else {}
+        ttl = expires_minutes if expires_minutes and expires_minutes > 0 else settings.ACCESS_TOKEN_EXPIRE_MINUTES
         return TokenResponse(
-            access_token=create_access_token(subject=user["id"], extra_claims={"role": user["role"], **claims}),
+            access_token=create_access_token(
+                subject=user["id"],
+                expires_delta=timedelta(minutes=ttl),
+                extra_claims={"role": user["role"], **claims},
+            ),
             refresh_token=create_refresh_token(subject=user["id"], extra_claims=claims or None),
             token_type="Bearer",
-            expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+            expires_in_minutes=ttl,
         )
+
+    async def _issue_tokens_with_platform_ttl(
+        self, user: dict, company_id: Optional[str] = None
+    ) -> TokenResponse:
+        from app.services.branding_service import get_session_timeout_minutes
+        ttl = await get_session_timeout_minutes(self.user_repo.db)
+        return self._issue_tokens(user, company_id=company_id, expires_minutes=ttl)
 
     async def _issue_mfa_token(self, user: dict) -> str:
         """Temporary 5-minute token to complete MFA (or first-time MFA setup). It works once: the nonce it
@@ -93,7 +110,7 @@ class AuthService:
                 {"id": user["id"]},
                 {"$set": {"last_login_at": utc_now().isoformat()}, "$unset": {"mfa_login_nonce": ""}},
             )
-        return self._issue_tokens(user)
+        return await self._issue_tokens_with_platform_ttl(user)
 
     async def _check_company_open(self, user: dict) -> None:
         if str(user.get("role", "")).lower() == "superadmin":
@@ -169,7 +186,7 @@ class AuthService:
         except Exception:  # never block a sign-in over this
             logger.warning("Could not record last sign-in for %s", user.get("id"))
         logger.info(f"User '{email}' logged in successfully.")
-        return self._issue_tokens(user)
+        return await self._issue_tokens_with_platform_ttl(user)
 
     async def verify_mfa_login(self, mfa_token: str, code: str) -> TokenResponse:
         """Verify TOTP code or backup code and issue full tokens. 5 wrong codes pause MFA for 15 minutes."""
@@ -235,7 +252,7 @@ class AuthService:
         await self._check_company_open(user)
 
         company_id = payload.get("company_id") if str(user.get("role", "")).lower() == "superadmin" else None
-        return self._issue_tokens(user, company_id)
+        return await self._issue_tokens_with_platform_ttl(user, company_id)
 
     async def switch_company(self, user: dict, company_id: str) -> TokenResponse:
         """Super admin only: new tokens that open another company's workspace."""
@@ -244,7 +261,7 @@ class AuthService:
         if not await self._company(company_id):
             raise NotFoundError("Company not found.")
         home = user.get("home_company_id") or DEFAULT_COMPANY_ID
-        return self._issue_tokens(user, None if company_id == home else company_id)
+        return await self._issue_tokens_with_platform_ttl(user, None if company_id == home else company_id)
 
     async def change_password(self, user_id: str, payload: ChangePasswordRequest) -> bool:
         """Update password for authenticated user."""

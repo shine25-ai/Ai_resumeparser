@@ -202,7 +202,8 @@ class JobOpeningService:
         return slug
 
     async def create_company(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """Super admin: a new company workspace, optionally with its first administrator."""
+        """Super admin: a new company workspace, optionally with its first administrator(s)."""
+        import secrets
         from app.core.bootstrap import bootstrap_default_skills
         from app.schemas.user import UserCreate
         from app.services.user_service import UserService
@@ -216,16 +217,28 @@ class JobOpeningService:
         except ValueError as e:
             raise BadRequestError(str(e))
         admin = data.get("admin") or None
+        extra_admins = [ea for ea in (data.get("extra_admins") or []) if isinstance(ea, dict) and ea.get("email")]
         db = getattr(getattr(self, "resume_repo", None), "db", None)
         users = UserRepository(db) if db is not None else None
+
+        admins_to_validate = []
         if admin:
+            admins_to_validate.append(admin)
+        admins_to_validate.extend(extra_admins)
+
+        if admins_to_validate:
             if users is None:
                 raise BadRequestError("Users cannot be created here.")
-            admin_email = (admin.get("email") or "").strip().lower()
-            if domains and email_domain(admin_email) not in domains:
-                raise BadRequestError(f"The administrator's email must be at {', '.join('@' + d for d in domains)}.")
-            if await users.get_by_email(admin_email):
-                raise ConflictError(f"User with email '{admin_email}' already exists.")
+            seen_emails = set()
+            for entry in admins_to_validate:
+                entry_email = (entry.get("email") or "").strip().lower()
+                if entry_email in seen_emails:
+                    raise ConflictError(f"Duplicate administrator email '{entry_email}' in request.")
+                seen_emails.add(entry_email)
+                if domains and email_domain(entry_email) not in domains:
+                    raise BadRequestError(f"The administrator's email must be at {', '.join('@' + d for d in domains)}.")
+                if await users.get_by_email(entry_email):
+                    raise ConflictError(f"User with email '{entry_email}' already exists.")
 
         doc = CompanyDocument(
             name=name,
@@ -236,22 +249,49 @@ class JobOpeningService:
         )
         created = await self.company_repo.create(doc.to_dict())
         created_admin = None
+        created_extra_admins = []
         eval_db = db if db is not None else getattr(self.company_repo, "db", None)
+        user_svc = UserService(users) if users is not None else None
         with company_scope(created["id"]):
             if db is not None:
                 await bootstrap_default_skills(db, created["id"])
             if eval_db is not None:
                 from app.services.evaluation_service import ensure_default_evaluation_form
                 await ensure_default_evaluation_form(eval_db, created["id"])
-            if admin:
-                created_admin = await UserService(users).create_user(
-                    UserCreate(full_name=admin["full_name"], email=admin["email"], password=admin["password"], role="admin"),
+            if admin and user_svc is not None:
+                main_phone = (admin.get("phone") or data.get("admin_phone") or "").strip()
+                created_admin = await user_svc.create_user(
+                    UserCreate(
+                        full_name=admin["full_name"],
+                        email=admin["email"],
+                        password=admin["password"],
+                        role="admin",
+                        phone=main_phone,
+                    ),
                     actor={"role": "superadmin"},
                 )
+            for ea in extra_admins:
+                if user_svc is None:
+                    break
+                ea_phone = (ea.get("phone") or "").strip()
+                ea_password = ea.get("password") or secrets.token_urlsafe(16)
+                created_extra = await user_svc.create_user(
+                    UserCreate(
+                        full_name=ea["full_name"],
+                        email=ea["email"],
+                        password=ea_password,
+                        role="admin",
+                        phone=ea_phone,
+                    ),
+                    actor={"role": "superadmin"},
+                )
+                created_extra_admins.append(created_extra)
+        total_created_users = (1 if created_admin else 0) + len(created_extra_admins)
         return {
             **with_profile_defaults(created), "roles_count": 0, "open_roles_count": 0, "is_default": False,
-            "users_count": 1 if created_admin else 0, "resumes_count": 0, "interviews_count": 0,
+            "users_count": total_created_users, "resumes_count": 0, "interviews_count": 0,
             "admin": created_admin.model_dump() if created_admin else None,
+            "extra_admins": [u.model_dump() for u in created_extra_admins],
         }
 
     async def update_company(self, company_id: str, changes: Dict[str, Any]) -> Dict[str, Any]:
@@ -699,11 +739,22 @@ class JobOpeningService:
         return updated
 
     async def list_applications(
-        self, opening_id: Optional[str], skip: int, limit: int, company_id: Optional[str] = None
+        self,
+        opening_id: Optional[str],
+        skip: int,
+        limit: int,
+        company_id: Optional[str] = None,
+        user: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         query: Dict[str, Any] = {"opening_id": opening_id} if opening_id else {}
         if company_id:
             query.update(self._company_query(company_id))
+        if user:
+            from app.core.dependencies import resolve_user_data_scope
+            scope = await resolve_user_data_scope(self.application_repo.db, user)
+            af = scope.application_filter()
+            if af:
+                query = {"$and": [query, af]} if query else af
         total = await self.application_repo.count(query)
         applications = await self.application_repo.find_many(
             query=query, skip=skip, limit=limit, sort_by="submitted_at", descending=True

@@ -232,6 +232,7 @@ class ResumeController:
         email: Optional[str] = None,
         role: Optional[str] = None,
         is_admin: bool = False,
+        allowed_candidate_ids: Optional[set] = None,
     ) -> Response:
         """Export candidate database records and resume files as CSV or ZIP."""
         stream, filename, media_type = await self.resume_service.export_resumes(
@@ -242,6 +243,7 @@ class ResumeController:
             email=email,
             role=role,
             is_admin=is_admin,
+            allowed_candidate_ids=allowed_candidate_ids,
         )
         return Response(
             content=stream.getvalue(),

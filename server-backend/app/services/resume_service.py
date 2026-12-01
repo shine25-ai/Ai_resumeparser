@@ -92,21 +92,24 @@ class ResumeService:
             raise FileUploadError("No filename provided.")
 
         original_filename = sanitize_filename(file.filename)
-        content = await validate_uploaded_file(file)
+        from app.services.branding_service import get_allowed_resume_types, get_company_setting
+        allowed_types = await get_allowed_resume_types(self.resume_repo.db)
+        content = await validate_uploaded_file(file, allowed_extensions=allowed_types)
 
         # Compute SHA256 checksum for the file
         import hashlib
         file_hash = hashlib.sha256(content).hexdigest()
 
         # Exactly the same file was uploaded before (gap G11): don't parse it again or create a second profile.
-        duplicate = await self.resume_repo.find_by_file_hash(file_hash)
-        if duplicate:
-            name = (duplicate.get("parsed_data") or {}).get("full_name") or duplicate.get("original_filename")
-            raise ConflictError(
-                f"This exact file was already uploaded as candidate {duplicate.get('candidate_id') or duplicate.get('id')} ({name}). "
-                "No new profile was created.",
-                errors=[{"existing_resume_id": duplicate.get("id"), "candidate_id": duplicate.get("candidate_id")}],
-            )
+        if await get_company_setting(self.resume_repo.db, "duplicate_check", default=True):
+            duplicate = await self.resume_repo.find_by_file_hash(file_hash)
+            if duplicate:
+                name = (duplicate.get("parsed_data") or {}).get("full_name") or duplicate.get("original_filename")
+                raise ConflictError(
+                    f"This exact file was already uploaded as candidate {duplicate.get('candidate_id') or duplicate.get('id')} ({name}). "
+                    "No new profile was created.",
+                    errors=[{"existing_resume_id": duplicate.get("id"), "candidate_id": duplicate.get("candidate_id")}],
+                )
 
         ext = original_filename.rsplit(".", 1)[-1].lower()
         resume_id = generate_uuid()
@@ -1186,10 +1189,17 @@ class ResumeService:
         }
 
         updated_doc = await self.resume_repo.update_resume_fields(existing_resume_id, update_fields, hr_update=hr_update)
-        
+
         # Delete the new resume document from DB (but keep the file on disk/S3 since we transferred it)
         await self.resume_repo.delete(new_resume_id)
-        
+
+        from app.services.skill_intelligence_service import recalculate_skills_for
+        await recalculate_skills_for(
+            self.resume_repo.db,
+            updated_doc.get("candidate_ref") or updated_doc.get("candidate_id"),
+            resume_id=existing_resume_id,
+        )
+
         return ResumeResponse.model_validate(updated_doc)
 
     async def upload_additional_document(self, resume_id: str, user_id: str, file: UploadFile, doc_type: str, doc_title: Optional[str] = None, is_admin: bool = False) -> ResumeResponse:
@@ -1281,6 +1291,7 @@ class ResumeService:
         email: Optional[str] = None,
         role: Optional[str] = None,
         is_admin: bool = False,
+        allowed_candidate_ids: Optional[set] = None,
     ) -> Tuple[Any, str, str]:
         """
         Export candidate dataset containing all ResumeDocument fields as CSV report or ZIP package with S3 resume files.
@@ -1302,6 +1313,9 @@ class ResumeService:
             is_admin=is_admin,
         )
         resumes = res_dict.get("resumes", [])
+        if allowed_candidate_ids is not None:
+            # None means no limit; an empty set means nothing may be exported.
+            resumes = [r for r in resumes if (r.get("candidate_ref") or r.get("candidate_id")) in allowed_candidate_ids]
         resumes = await self.enrich_resumes_with_interviews(resumes)
 
         if export_format.lower() == "zip":

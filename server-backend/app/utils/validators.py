@@ -2,6 +2,8 @@
 Validation utility functions for uploaded files (file size, extensions, emptiness).
 """
 
+from typing import Iterable, Optional
+
 from fastapi import UploadFile
 from app.core.exceptions import FileUploadError
 from app.utils.constants import (
@@ -12,22 +14,27 @@ from app.utils.constants import (
 )
 
 
-def validate_file_extension(filename: str) -> str:
+def validate_file_extension(filename: str, allowed_extensions: Optional[Iterable[str]] = None) -> str:
     """
     Validate and return the lowercased file extension.
     Raises FileUploadError if the extension is unsupported.
     """
     if "." not in filename:
         raise FileUploadError("Uploaded file has no extension.")
+    allowed = (
+        {str(e).strip().lower().lstrip(".") for e in allowed_extensions if str(e).strip()}
+        if allowed_extensions is not None
+        else set(ALLOWED_EXTENSIONS)
+    ) or set(ALLOWED_EXTENSIONS)
     ext = filename.rsplit(".", 1)[-1].lower()
-    if ext not in ALLOWED_EXTENSIONS:
+    if ext not in allowed:
         raise FileUploadError(
-            f"Extension '.{ext}' is not supported. Allowed formats: {', '.join(ALLOWED_EXTENSIONS)}"
+            f"Extension '.{ext}' is not supported. Allowed formats: {', '.join(sorted(allowed))}"
         )
     return ext
 
 
-async def validate_uploaded_file(file: UploadFile) -> bytes:
+async def validate_uploaded_file(file: UploadFile, allowed_extensions: Optional[Iterable[str]] = None) -> bytes:
     """
     Read and validate uploaded file content for size and empty checks.
     Returns the file content bytes.
@@ -36,7 +43,7 @@ async def validate_uploaded_file(file: UploadFile) -> bytes:
     if not file.filename:
         raise FileUploadError("Filename is missing.")
 
-    validate_file_extension(file.filename)
+    validate_file_extension(file.filename, allowed_extensions)
 
     content = await file.read()
     if len(content) == 0:
@@ -45,7 +52,7 @@ async def validate_uploaded_file(file: UploadFile) -> bytes:
     if len(content) > MAX_FILE_SIZE_BYTES:
         raise FileUploadError("Uploaded file size exceeds the 10 MB limit.")
 
-    ext = validate_file_extension(file.filename)
+    ext = validate_file_extension(file.filename, allowed_extensions)
     if not content_matches_extension(content, ext):
         raise FileUploadError(f"This file isn't a real .{ext} document. Please upload a PDF or Word resume.")
 

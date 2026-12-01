@@ -16,6 +16,7 @@ import time
 from app.core.database import get_database
 from app.core.tenant import current_company_id, system_scope, in_system_scope
 from app.utils.constants import (
+    CANDIDATES_COLLECTION,
     COMPANIES_COLLECTION,
     JOB_OPENINGS_COLLECTION,
     RESUMES_COLLECTION,
@@ -188,8 +189,13 @@ class AnalyticsService:
             duration = max(timedelta(days=1), cur_end - cur_start)
             prev_end = cur_start - timedelta(microseconds=1)
             prev_start = prev_end - duration
+        elif days is None:
+            cur_end = now_utc
+            cur_start = datetime(1970, 1, 1, tzinfo=timezone.utc)
+            prev_end = cur_start
+            prev_start = cur_start
         else:
-            d = days if days is not None and days > 0 else 30
+            d = days if days > 0 else 30
             cur_end = now_utc
             cur_start = now_utc - timedelta(days=d)
             prev_end = cur_start
@@ -802,6 +808,7 @@ class AnalyticsService:
             "opening_id": 1,
             "interviewer_id": 1,
             "status": 1,
+            "recommendation": 1,
             "scheduled_date": 1,
             "created_at": 1,
         }
@@ -1244,6 +1251,102 @@ class AnalyticsService:
                 }
             ]
 
+        # ── 13. Experience Distribution & Interview Success Rate ───────────────
+        exp_buckets = {"0-2 yrs": 0, "3-5 yrs": 0, "6-10 yrs": 0, "10+ yrs": 0}
+
+        def _exp_bucket(val: Any) -> Optional[str]:
+            if val is None or isinstance(val, bool) or val == "":
+                return None
+            try:
+                yrs = float(val)
+            except (TypeError, ValueError):
+                return None
+            if yrs < 0:
+                return None
+            if yrs < 3:
+                return "0-2 yrs"
+            if yrs < 6:
+                return "3-5 yrs"
+            if yrs <= 10:
+                return "6-10 yrs"
+            return "10+ yrs"
+
+        if has_job_filter and not filtered_job_ids:
+            pass
+        else:
+            scoped_cand_ids: Optional[set] = None
+            scoped_emails: Optional[set] = None
+            if has_job_filter:
+                j_list = list(filtered_job_ids)
+                job_apps = await db[JOB_APPLICATIONS_COLLECTION].find(
+                    {"$or": [{"opening_id": {"$in": j_list}}, {"job_id": {"$in": j_list}}]},
+                    {"_id": 0, "candidate_id": 1, "applicant_email": 1},
+                ).to_list(length=None)
+                scoped_cand_ids = {str(a["candidate_id"]) for a in job_apps if a.get("candidate_id")}
+                scoped_emails = {str(a["applicant_email"]).strip().lower() for a in job_apps if a.get("applicant_email")}
+
+            cands = await db[CANDIDATES_COLLECTION].find(
+                {"$or": [{"merged_into": None}, {"merged_into": {"$exists": False}}, {"merged_into": ""}]},
+                {"_id": 0, "id": 1, "total_experience_years": 1, "normalized_email": 1, "email": 1},
+            ).to_list(length=None)
+            seen_cand_ids = set()
+            seen_cand_emails = set()
+            for cand in cands:
+                cid = str(cand.get("id") or "")
+                em = str(cand.get("normalized_email") or cand.get("email") or "").strip().lower()
+                if scoped_cand_ids is not None:
+                    if not ((cid and cid in scoped_cand_ids) or (em and em in (scoped_emails or set()))):
+                        continue
+                if cid:
+                    seen_cand_ids.add(cid)
+                if em:
+                    seen_cand_emails.add(em)
+                bucket = _exp_bucket(cand.get("total_experience_years"))
+                if bucket:
+                    exp_buckets[bucket] += 1
+
+            # Also include resumes that have no linked candidate record in `candidates`
+            res_q: Dict[str, Any] = {"redirect_id": None}
+            if has_job_filter:
+                j_list = list(filtered_job_ids)
+                res_q = {"$and": [res_q, {"$or": [{"job_opening_id": {"$in": j_list}}, {"opening_id": {"$in": j_list}}]}]}
+            extra_resumes = await db[RESUMES_COLLECTION].find(
+                res_q,
+                {"_id": 0, "id": 1, "candidate_ref": 1, "applicant_email": 1, "parsed_data.total_experience_years": 1, "parsed_data.years_of_experience": 1, "parsed_data.email": 1},
+            ).to_list(length=None)
+            for res in extra_resumes:
+                cref = str(res.get("candidate_ref") or "")
+                rem = str(res.get("applicant_email") or (res.get("parsed_data") or {}).get("email") or "").strip().lower()
+                if (cref and cref in seen_cand_ids) or (rem and rem in seen_cand_emails):
+                    continue
+                pd = res.get("parsed_data") or {}
+                exp_val = pd.get("total_experience_years")
+                if exp_val is None:
+                    exp_val = pd.get("years_of_experience")
+                bucket = _exp_bucket(exp_val)
+                if bucket:
+                    exp_buckets[bucket] += 1
+
+        experience_distribution = [
+            {"label": label, "count": exp_buckets[label]}
+            for label in ("0-2 yrs", "3-5 yrs", "6-10 yrs", "10+ yrs")
+        ]
+
+        selected_iv = 0
+        rejected_iv = 0
+        for inv in interviews_in_range:
+            v = verdict_of(inv.get("recommendation"), inv.get("status"))
+            if v == "Selected":
+                selected_iv += 1
+            elif v == "Rejected":
+                rejected_iv += 1
+        decided_total = selected_iv + rejected_iv
+        interview_success_rate = {
+            "selected": selected_iv,
+            "rejected": rejected_iv,
+            "rate": round((selected_iv / decided_total) * 100.0, 1) if decided_total > 0 else None,
+        }
+
         result = {
             "kpis": kpis,
             "funnel": funnel,
@@ -1252,6 +1355,8 @@ class AnalyticsService:
             "hiring_by_department": hiring_by_department,
             "recruiter_performance": recruiter_performance,
             "key_insights": key_insights,
+            "experience_distribution": experience_distribution,
+            "interview_success_rate": interview_success_rate,
             "range_days": days,
             "start_date": c_start.strftime("%Y-%m-%d"),
             "end_date": c_end.strftime("%Y-%m-%d"),

@@ -305,6 +305,7 @@ class AtsOperationsService:
         }
 
     async def update_tags(self, candidate_id: str, tags: List[str], actor: str) -> Dict[str, Any]:
+        from app.core.exceptions import NotFoundError
         clean_tags = []
         seen = set()
         for t in tags:
@@ -313,14 +314,17 @@ class AtsOperationsService:
                 seen.add(s.lower())
                 clean_tags.append(s)
         db = get_database()
-        await db[RESUMES_COLLECTION].update_one(
-            {"$or": [{"id": candidate_id}, {"resume_id": candidate_id}]},
+        res = await db[RESUMES_COLLECTION].update_one(
+            {"$or": [{"id": candidate_id}, {"resume_id": candidate_id}, {"candidate_ref": candidate_id}]},
             {"$set": {"tags": clean_tags, "updated_at": _utc_iso()}},
         )
+        if res.matched_count == 0:
+            raise NotFoundError("Candidate not found in this company.")
         await _log_audit("TAGS_UPDATED", actor, candidate_id, f"Updated tags: {', '.join(clean_tags) or 'cleared'}")
         return {"candidate_id": candidate_id, "tags": clean_tags}
 
     async def add_note(self, candidate_id: str, text: str, mentions: List[str], actor: str) -> Dict[str, Any]:
+        from app.core.exceptions import NotFoundError
         note = {
             "id": str(uuid.uuid4()),
             "text": text.strip(),
@@ -329,10 +333,12 @@ class AtsOperationsService:
             "created_at": _utc_iso(),
         }
         db = get_database()
-        await db[RESUMES_COLLECTION].update_one(
-            {"$or": [{"id": candidate_id}, {"resume_id": candidate_id}]},
+        res = await db[RESUMES_COLLECTION].update_one(
+            {"$or": [{"id": candidate_id}, {"resume_id": candidate_id}, {"candidate_ref": candidate_id}]},
             {"$push": {"notes": {"$each": [note], "$position": 0}}, "$set": {"updated_at": _utc_iso()}},
         )
+        if res.matched_count == 0:
+            raise NotFoundError("Candidate not found in this company.")
         await _log_audit("NOTE_ADDED", actor, candidate_id, f"Added note ({len(note['mentions'])} mentions)")
         return note
 
@@ -423,7 +429,7 @@ class AtsOperationsService:
 
         now_iso = _utc_iso()
         await db[RESUMES_COLLECTION].update_one(
-            {"_id": primary["_id"]},
+            {"id": primary["id"]} if primary.get("id") else {"_id": primary["_id"]},
             {
                 "$set": {
                     "parsed_data.primary_skills": merged_skills,
@@ -434,8 +440,14 @@ class AtsOperationsService:
             },
         )
         await db[RESUMES_COLLECTION].update_one(
-            {"_id": secondary["_id"]},
+            {"id": secondary["id"]} if secondary.get("id") else {"_id": secondary["_id"]},
             {"$set": {"redirect_id": primary_id, "updated_at": now_iso}},
+        )
+        from app.services.skill_intelligence_service import recalculate_skills_for
+        await recalculate_skills_for(
+            db,
+            primary.get("candidate_ref") or primary.get("candidate_id"),
+            resume_id=primary.get("id"),
         )
         await _log_audit(
             "DUPLICATE_MERGED",
@@ -686,16 +698,24 @@ class AtsOperationsService:
     async def get_or_create_tracking_token(self, candidate_id: str, actor: str) -> Dict[str, Any]:
         db = get_database()
         doc = await db[RESUMES_COLLECTION].find_one(
-            {"$or": [{"id": candidate_id}, {"resume_id": candidate_id}]},
-            {"_id": 1, "tracking_token": 1},
+            {
+                "$or": [
+                    {"id": candidate_id},
+                    {"resume_id": candidate_id},
+                    {"candidate_ref": candidate_id},
+                    {"candidate_id": candidate_id},
+                ]
+            },
+            {"_id": 1, "id": 1, "tracking_token": 1},
         )
         if not doc:
             raise ValueError("Candidate not found")
         token = doc.get("tracking_token")
         if not token:
             token = secrets.token_urlsafe(12)
+            lookup = {"id": doc["id"]} if doc.get("id") else {"_id": doc["_id"]}
             await db[RESUMES_COLLECTION].update_one(
-                {"_id": doc["_id"]},
+                lookup,
                 {"$set": {"tracking_token": token, "updated_at": _utc_iso()}},
             )
             await _log_audit("TRACKING_LINK_CREATED", actor, candidate_id, "Generated candidate self-service status link")

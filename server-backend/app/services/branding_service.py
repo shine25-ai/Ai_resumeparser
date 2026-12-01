@@ -6,14 +6,17 @@ are stored in the database and served by a public, cacheable URL rather than as 
 """
 
 import hashlib
-from typing import Any, Dict, Optional
+import time
+from typing import Any, Dict, Optional, Set, Tuple
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.config import settings
 from app.core.exceptions import BadRequestError, NotFoundError
+from app.core.tenant import current_company_id, system_scope
 from app.models.branding import clean_branding, contrast_warnings, effective_branding, public_branding
 from app.models.company import DEFAULT_COMPANY_ID
-from app.utils.constants import COMPANIES_COLLECTION
+from app.utils.constants import ALLOWED_EXTENSIONS, COMPANIES_COLLECTION
 from app.utils.helpers import generate_uuid, utc_now
 
 PLATFORM_SETTINGS_COLLECTION = "platform_settings"
@@ -61,6 +64,78 @@ DEFAULT_SECURITY = {
     "require_mfa_all_staff": False,
     "session_timeout_minutes": 1440,
 }
+
+_PLATFORM_DOC_CACHE: Dict[int, Tuple[Optional[Dict[str, Any]], float]] = {}
+_PLATFORM_CACHE_TTL_SECONDS: float = 30.0
+
+
+def _db_cache_key(db: Any) -> int:
+    return id(getattr(db, "raw", db))
+
+
+def invalidate_platform_settings_cache(db: Any = None) -> None:
+    if db is None:
+        _PLATFORM_DOC_CACHE.clear()
+    else:
+        _PLATFORM_DOC_CACHE.pop(_db_cache_key(db), None)
+
+
+async def get_cached_platform_doc(db: AsyncIOMotorDatabase) -> Optional[Dict[str, Any]]:
+    """Read platform_settings document with a brief TTL cache to avoid querying Mongo per file/login."""
+    if db is None:
+        return None
+    key = _db_cache_key(db)
+    entry = _PLATFORM_DOC_CACHE.get(key)
+    now = time.monotonic()
+    if entry and (now - entry[1]) < _PLATFORM_CACHE_TTL_SECONDS:
+        return entry[0]
+    with system_scope():
+        doc = await db[PLATFORM_SETTINGS_COLLECTION].find_one({"id": PLATFORM_DOC_ID})
+    _PLATFORM_DOC_CACHE[key] = (doc, now)
+    return doc
+
+
+async def get_allowed_resume_types(db: AsyncIOMotorDatabase) -> Set[str]:
+    """Return configured platform_settings.allowed_resume_types, falling back to static ALLOWED_EXTENSIONS."""
+    doc = await get_cached_platform_doc(db)
+    configured = (doc or {}).get("allowed_resume_types")
+    if isinstance(configured, list):
+        cleaned = {str(t).strip().lower().lstrip(".") for t in configured if str(t).strip()}
+        if cleaned:
+            return cleaned
+    return set(ALLOWED_EXTENSIONS)
+
+
+async def get_session_timeout_minutes(db: AsyncIOMotorDatabase) -> int:
+    """Return security.session_timeout_minutes when set in platform settings, else config fallback."""
+    doc = await get_cached_platform_doc(db)
+    sec = (doc or {}).get("security")
+    if isinstance(sec, dict):
+        raw_val = sec.get("session_timeout_minutes")
+        if raw_val is not None and not isinstance(raw_val, bool):
+            try:
+                minutes = int(raw_val)
+                if minutes > 0:
+                    return minutes
+            except (TypeError, ValueError):
+                pass
+    return settings.ACCESS_TOKEN_EXPIRE_MINUTES
+
+
+async def get_company_setting(
+    db: Any,
+    key: str,
+    default: Any = True,
+    company_id: Optional[str] = None,
+) -> Any:
+    """Read a boolean/scalar setting from companies.<id>.tenant_settings with `default` fallback."""
+    if db is None:
+        return default
+    cid = company_id or current_company_id() or DEFAULT_COMPANY_ID
+    company = await db[COMPANIES_COLLECTION].find_one({"id": cid}, {"_id": 0, "tenant_settings": 1})
+    ts = (company or {}).get("tenant_settings") or {}
+    val = ts.get(key)
+    return default if val is None else val
 
 DEFAULT_EMAIL_TEMPLATES = {
     "welcome": {"subject": "Welcome to {app_name}", "body": "Hello {user_name}, welcome to your recruitment workspace."},
@@ -134,6 +209,7 @@ class BrandingService:
         await self.db[PLATFORM_SETTINGS_COLLECTION].update_one(
             {"id": PLATFORM_DOC_ID}, {"$set": update, "$setOnInsert": {"id": PLATFORM_DOC_ID}}, upsert=True
         )
+        invalidate_platform_settings_cache(self.db)
         return await self.platform_settings()
 
     # ── Company ──────────────────────────────────────────────────────────────

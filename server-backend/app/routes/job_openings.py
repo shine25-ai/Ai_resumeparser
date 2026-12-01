@@ -277,7 +277,7 @@ async def list_openings(
     current_user: dict = Depends(get_current_active_user),
     jobs: JobManagementService = Depends(get_jobs),
 ):
-    data = await jobs.list(include_archived=include_archived)
+    data = await jobs.list(include_archived=include_archived, user=current_user)
     return success_response(data=data, message="Job openings retrieved successfully.")
 
 
@@ -299,7 +299,7 @@ async def job_stats(
     current_user: dict = Depends(get_current_active_user),
     jobs: JobManagementService = Depends(get_jobs),
 ):
-    return success_response(data=await jobs.stats(), message="Job stats retrieved.")
+    return success_response(data=await jobs.stats(user=current_user), message="Job stats retrieved.")
 
 
 @router.get("/export", summary="Download the jobs as CSV")
@@ -308,7 +308,7 @@ async def export_jobs(
     current_user: dict = Depends(get_current_active_user),
     jobs: JobManagementService = Depends(get_jobs),
 ):
-    body = await jobs.export_csv(include_archived=include_archived)
+    body = await jobs.export_csv(include_archived=include_archived, user=current_user)
     return Response(content=body, media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="jobs.csv"'})
 
@@ -440,14 +440,14 @@ async def list_applications(
 ):
     _require_staff(current_user)
     data = await service.list_applications(
-        opening_id, skip=(page - 1) * limit, limit=limit, company_id=company_id
+        opening_id, skip=(page - 1) * limit, limit=limit, company_id=company_id, user=current_user
     )
     return success_response(data=data, message="Applications retrieved successfully.")
 
 
 @router.get("/{opening_id}", summary="One job with its hiring progress and history")
 async def get_opening(opening_id: str, current_user: dict = Depends(get_current_active_user), jobs: JobManagementService = Depends(get_jobs)):
-    return success_response(data=await jobs.get(opening_id), message="Job retrieved.")
+    return success_response(data=await jobs.get(opening_id, user=current_user), message="Job retrieved.")
 
 
 @router.patch("/{opening_id}", summary="Edit a job (status changes go through the job actions)")
@@ -505,6 +505,14 @@ class CompanyAdmin(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=100)
     email: EmailStr
     password: str = Field(..., min_length=6)
+    phone: Optional[Annotated[str, StringConstraints(max_length=30)]] = None
+
+
+class ExtraAdminIn(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=100)
+    email: EmailStr
+    phone: Optional[Annotated[str, StringConstraints(max_length=30)]] = None
+    password: Optional[str] = Field(default=None, min_length=6)
 
 
 Short = Annotated[str, StringConstraints(max_length=120)]
@@ -536,7 +544,7 @@ class TenantSettingsIn(BaseModel):
     resume_parsing: bool = True
     duplicate_check: bool = True
     multi_department: bool = True
-    calendar_scheduling: bool = False
+    calendar_scheduling: bool = True
     candidate_registration: bool = False
     data_retention_months: int = Field(default=24, ge=0, le=120)
 
@@ -564,6 +572,8 @@ class CompanyCreate(CompanyProfileIn):
     slug: Optional[Slug] = Field(default=None, description="Careers page address; made from the name when left out")
     email_domains: List[str] = Field(default_factory=list, max_length=20, description="e.g. ['abc.com']; empty allows any email")
     admin: Optional[CompanyAdmin] = Field(default=None, description="The company's first administrator")
+    admin_phone: Optional[Annotated[str, StringConstraints(max_length=30)]] = Field(default=None, description="Phone number for the main company admin")
+    extra_admins: List[ExtraAdminIn] = Field(default_factory=list, max_length=20, description="Additional company admins to create")
     branding: Optional[Dict[str, Any]] = Field(default=None, description="Colours and logo (as PUT /branding); the wizard's Branding step")
     career_headline: Optional[Annotated[str, StringConstraints(max_length=150)]] = Field(default=None, description="The careers page headline")
 

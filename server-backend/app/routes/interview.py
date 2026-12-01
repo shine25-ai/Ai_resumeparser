@@ -9,6 +9,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.controllers.interview_controller import InterviewController
 from app.core.database import get_database
 from app.core.dependencies import require_access, get_current_active_user, should_scope_interviews_to_self
+from app.core.exceptions import NotFoundError
 from app.repositories.interview_repository import InterviewRepository
 from app.schemas.interview import (
     InterviewAiPrepRequest,
@@ -283,6 +284,27 @@ async def get_interview(
     current_user: dict = Depends(get_current_active_user),
     controller: InterviewController = Depends(get_interview_controller),
 ):
+    if should_scope_interviews_to_self(current_user):
+        iv = await controller.interview_service.get_interview_by_id(interview_id)
+        uid = str(current_user.get("id") or "").strip()
+        uemail = str(current_user.get("email") or "").strip().lower()
+        assigned_ids = {
+            str(x).strip()
+            for x in (getattr(iv, "interviewer_id", None), getattr(iv, "evaluator_user_id", None))
+            if x
+        }
+        assigned_emails = {
+            str(getattr(iv, "interviewer_email", "") or "").strip().lower()
+        } - {""}
+        for panel_member in getattr(iv, "interviewers", None) or []:
+            if getattr(panel_member, "interviewer_id", None):
+                assigned_ids.add(str(panel_member.interviewer_id).strip())
+            if getattr(panel_member, "evaluator_user_id", None):
+                assigned_ids.add(str(panel_member.evaluator_user_id).strip())
+            if getattr(panel_member, "interviewer_email", None):
+                assigned_emails.add(str(panel_member.interviewer_email).strip().lower())
+        if not ((uid and uid in assigned_ids) or (uemail and uemail in assigned_emails)):
+            raise NotFoundError("Interview not found.")
     return await controller.get_interview(interview_id)
 
 
