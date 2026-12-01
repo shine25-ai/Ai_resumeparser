@@ -16,7 +16,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
-from app.core.file_access import FILE_LINK_PATH, key_of, signed_link
 from app.core.tenant import current_company_id
 from app.models.candidate import (
     CandidateDocument,
@@ -54,25 +53,6 @@ async def _follow_merges(db: Any, candidate: Optional[Dict[str, Any]]) -> Option
         seen.add(candidate["id"])
         candidate = await db[CANDIDATES_COLLECTION].find_one({"id": candidate["merged_into"]})
     return candidate
-
-
-def _safe_resume_url(raw_url: Optional[str]) -> Optional[str]:
-    """Convert raw bucket URLs to controlled /api/v1/files/<token> links; never return a raw private bucket URL."""
-    url = str(raw_url or "").strip()
-    if not url:
-        return None
-    if FILE_LINK_PATH in url:
-        return url
-    key = key_of(url)
-    if key:
-        return signed_link("", key)
-    if ".amazonaws.com/" in url:
-        _, _, remainder = url.partition(".amazonaws.com/")
-        remainder = remainder.lstrip("/")
-        return signed_link("", remainder) if remainder else None
-    if url.startswith("/"):
-        return url
-    return None
 
 
 def _format_interview_iso(inv: Dict[str, Any]) -> Optional[str]:
@@ -605,8 +585,9 @@ class CandidateService:
             c["uploaded_by_name"] = (
                 str(latest_res.get("uploaded_by_name") or latest_doc.get("uploaded_by") or "").strip()
             ) or None
-            raw_s3 = latest_res.get("s3_url") or latest_doc.get("s3_url")
-            c["resume_url"] = _safe_resume_url(raw_s3)
+            # The stored URL is returned as is: the file-links middleware turns bucket URLs into signed app links,
+            # the same way it does for Candidate 360 documents.
+            c["resume_url"] = latest_res.get("s3_url") or latest_doc.get("s3_url") or None
             items.append(c)
 
         return {

@@ -467,3 +467,21 @@ async def test_resume_export_only_includes_allowed_candidates(monkeypatch):
     body = stream if isinstance(stream, (str, bytes)) else b"".join([c if isinstance(c, bytes) else c.encode() for c in stream])
     text = body.decode() if isinstance(body, bytes) else body
     assert "r_a" not in text and "r_b" not in text
+
+
+@pytest.mark.asyncio
+async def test_hiring_manager_with_page_names_is_still_scoped():
+    """The request user carries already-expanded permissions, including page names such as "database";
+    those must not count as jobs:edit and lift the hiring manager's limits."""
+    from app.core.dependencies import resolve_user_data_scope
+
+    fake = FakeDatabase()
+    db = ScopedDatabase(fake)
+    with company_scope("comp_1"):
+        await db["job_openings"].insert_one({"id": "j_mine", "company_id": "comp_1", "hiring_manager": {"id": "hm_1"}})
+        await db["job_openings"].insert_one({"id": "j_other", "company_id": "comp_1", "created_by": {"id": "someone"}})
+        user = {"id": "hm_1", "email": "hm@x.com", "role": "hiring_manager",
+                "permissions": ["database", "dashboard", "jobs:view", "jobs:approve", "candidates:view"]}
+        scope = await resolve_user_data_scope(db, user)
+        assert scope.scoped is True
+        assert scope.job_ids == {"j_mine"}

@@ -278,7 +278,8 @@ async def resolve_user_data_scope(db: AsyncIOMotorDatabase, user: Optional[dict]
         return UserDataScope(scoped=False)
 
     if role == "hiring_manager":
-        perms = set(expand_permissions(user.get("permissions") or [])) | set(user.get("permissions") or [])
+        # user["permissions"] is already expanded; expanding again would turn page names such as "database" into edit rights.
+        perms = set(user.get("permissions") or [])
         if "jobs:edit" in perms:
             return UserDataScope(scoped=False)
         mode = "hiring_manager"
@@ -433,6 +434,10 @@ async def resolve_user_data_scope(db: AsyncIOMotorDatabase, user: Optional[dict]
             {"created_by.email": email_rx},
         ])
 
+    if "jobs:approve" in perms:
+        # Approvers must see the jobs waiting for their approval, whoever created them.
+        from app.services.job_management import JOB_STATUS_PENDING
+        job_or.append({"status": JOB_STATUS_PENDING})
     owned_jobs = await db[JOB_OPENINGS_COLLECTION].find({"$or": job_or}, {"_id": 0, "id": 1}).to_list(length=5000)
     job_ids = {str(j["id"]) for j in owned_jobs if j.get("id")}
 

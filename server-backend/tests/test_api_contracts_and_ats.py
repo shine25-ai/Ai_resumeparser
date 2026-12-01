@@ -119,8 +119,11 @@ async def test_candidate_list_and_360_api_contract_fields():
         assert row1["category"] == "Backend Engineering"
         assert row1["uploaded_by_name"] == "HR Recruiter"
         assert row1["resume_url"] is not None
-        assert FILE_LINK_PATH in row1["resume_url"]
-        assert not row1["resume_url"].startswith("https://")
+        # The middleware signs it before it leaves the server, so the browser never gets the raw bucket URL.
+        import json as _json
+        from app.core.file_access import sign_bucket_urls
+        signed = _json.loads(sign_bucket_urls(_json.dumps({"u": row1["resume_url"]}), "http://app.test"))["u"]
+        assert FILE_LINK_PATH in signed
 
         row_empty = by_id["c_empty"]
         assert row_empty["ai_score"] is None
