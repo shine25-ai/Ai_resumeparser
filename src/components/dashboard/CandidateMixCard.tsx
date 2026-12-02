@@ -1,5 +1,5 @@
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
-import { PieChart as PieChartIcon } from "lucide-react";
+import { Card, CardHeader } from "../ui";
 
 export interface DistributionSlice {
   name: string;
@@ -15,7 +15,7 @@ interface CandidateMixCardProps {
   loading?: boolean;
 }
 
-const FALLBACK_COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#3b82f6", "#8b5cf6", "#ec4899", "#10b981", "#94a3b8"];
+const FALLBACK_COLORS = ["#507DA5", "#638B79", "#A57D94", "#C18A62", "#343B46", "#7aa7cf", "#7fb39c", "#94a3b8"];
 
 function MiniDonut({
   title,
@@ -28,18 +28,18 @@ function MiniDonut({
   const total = nonZero.reduce((sum, item) => sum + (item.count || 0), 0);
 
   return (
-    <div className="rounded-xl border border-slate-100 bg-slate-50/40 p-4 flex flex-col">
+    <div className="rounded-[15px] border border-[var(--line)] bg-[var(--hover-bg)]/45 p-4 flex flex-col">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-xs font-bold text-slate-800">{title}</h3>
+        <h3 className="text-[14px] font-semibold text-[var(--ink)]">{title}</h3>
         {total > 0 && (
-          <span className="text-[11px] font-semibold text-slate-500">
+          <span className="text-[12px] font-medium text-[var(--muted)] tabular-nums">
             {total.toLocaleString()} total
           </span>
         )}
       </div>
 
       {total === 0 ? (
-        <div className="flex-1 flex items-center justify-center py-8 text-center text-xs text-slate-400">
+        <div className="flex-1 flex items-center justify-center py-8 text-center text-xs text-[var(--muted)]">
           No {title.toLowerCase()} data yet.
         </div>
       ) : (
@@ -65,21 +65,22 @@ function MiniDonut({
                   ))}
                 </Pie>
                 <Tooltip
-                  formatter={(value: any, name: any) => [`${Number(value).toLocaleString()}`, String(name)]}
+                  formatter={(value: unknown, name: unknown) => [`${Number(value).toLocaleString()}`, String(name)]}
                   contentStyle={{
-                    backgroundColor: "#ffffff",
-                    borderRadius: "8px",
-                    border: "1px solid #e2e8f0",
-                    fontSize: "11px",
+                    backgroundColor: "var(--surface)",
+                    borderRadius: "12px",
+                    border: "1px solid var(--line)",
+                    fontSize: "12px",
+                    color: "var(--ink)",
                   }}
                 />
               </PieChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="text-sm font-bold text-slate-900 leading-tight">
+              <span className="text-sm font-bold text-[var(--ink)] leading-tight tabular-nums">
                 {total.toLocaleString()}
               </span>
-              <span className="text-[10px] text-slate-500">Total</span>
+              <span className="text-[10px] text-[var(--muted)]">Total</span>
             </div>
           </div>
 
@@ -89,14 +90,14 @@ function MiniDonut({
               const pct = item.percentage || `${Math.round((item.count / total) * 100)}%`;
               return (
                 <div key={`${item.name}-${idx}`} className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 min-w-0 text-slate-700 font-medium">
+                  <span className="flex items-center gap-1.5 min-w-0 text-[var(--ink-2)] font-medium">
                     <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
                     <span className="truncate" title={item.name}>
                       {item.name}
                     </span>
                   </span>
-                  <span className="font-bold text-slate-900 shrink-0 tabular-nums">
-                    {item.count.toLocaleString()} <span className="font-medium text-slate-500">({pct})</span>
+                  <span className="font-semibold text-[var(--ink)] shrink-0 tabular-nums">
+                    {item.count.toLocaleString()} <span className="font-normal text-[var(--muted)]">({pct})</span>
                   </span>
                 </div>
               );
@@ -120,21 +121,14 @@ export default function CandidateMixCard({
     domainDistribution.some((s) => (s.count || 0) > 0);
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2">
-          <PieChartIcon size={16} className="text-teal-600" />
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">Candidate Mix</h2>
-            <p className="text-[11px] text-slate-500">
-              Breakdown by hiring status, seniority level, and domain specialization
-            </p>
-          </div>
-        </div>
-      </div>
+    <Card>
+      <CardHeader
+        title="Candidate Mix"
+        subtitle="Breakdown by hiring status, seniority level, and domain specialization"
+      />
 
       {!loading && !hasAny ? (
-        <div className="py-10 text-center text-xs text-slate-400">
+        <div className="py-10 text-center text-sm text-[var(--muted)]">
           No candidate distribution data recorded for this period yet.
         </div>
       ) : (
@@ -144,6 +138,6 @@ export default function CandidateMixCard({
           <MiniDonut title="Domain" items={domainDistribution} />
         </div>
       )}
-    </div>
+    </Card>
   );
 }

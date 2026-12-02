@@ -559,9 +559,16 @@ export default function CareerPageBuilder() {
               <Panel title="Page Sections">
                 <ul className="-mx-1 space-y-1">
                   <li>
-                    <button onClick={() => setSelected("hero")} className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm ${selected === "hero" ? "bg-indigo-50 font-semibold text-indigo-800" : "hover:bg-slate-50"}`}>
+                    {/* A div, not a button: the switch inside is a button and buttons can't nest. */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelected("hero")}
+                      onKeyDown={(e) => e.key === "Enter" && setSelected("hero")}
+                      className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-left text-sm ${selected === "hero" ? "bg-indigo-50 font-semibold text-indigo-800" : "hover:bg-slate-50"}`}
+                    >
                       <GripVertical size={14} className="text-slate-200" /> <span className="flex-1">Hero Banner</span> <Switch on label="Hero banner is always shown" onChange={() => undefined} disabled />
-                    </button>
+                    </div>
                   </li>
                   {draft.sections.map((s) => (
                     <li

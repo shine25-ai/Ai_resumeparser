@@ -11,25 +11,26 @@ const readUser = (): NavUser | null => {
   }
 };
 
-/** Home > Companies > Create Company, above each page's title (as in the mockups). Hidden on the dashboard. */
+/** Home > Companies > Create Company, shown in the header on nested pages (top-level pages draw their own heading). */
 export default function Breadcrumb() {
   const { pathname, search } = useLocation();
   const items = useMemo(() => menuFor(readUser()), []);
   const trail = trailFor(items, pathname, search);
-  if (pathname === "/" || trail.length === 0) return null;
+  // Only real sub-pages (/companies/new, /interviews/calendar, /candidates/:id); tabs of one page have their own.
+  if (pathname.split("/").filter(Boolean).length < 2 || trail.length <= 1) return null;
   const parentPath = items.find((i) => i.label === trail[0])?.path;
   return (
-    <nav aria-label="Breadcrumb" className="mb-3 flex items-center gap-1.5 text-[13px] text-slate-500">
-      <Link to="/" className="hover:text-slate-900" aria-label="Home">
+    <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[14px] text-[var(--muted)]">
+      <Link to="/" className="hover:text-[var(--ink)]" aria-label="Home">
         <Home size={14} />
       </Link>
       {trail.map((label, i) => (
         <span key={label} className="flex items-center gap-1.5">
-          <ChevronRight size={13} className="text-slate-300" />
+          <ChevronRight size={13} className="opacity-50" />
           {i < trail.length - 1 && parentPath ? (
-            <Link to={parentPath} className="hover:text-slate-900">{label}</Link>
+            <Link to={parentPath} className="hover:text-[var(--ink)]">{label}</Link>
           ) : (
-            <span className={i === trail.length - 1 ? "font-semibold text-slate-900" : ""}>{label}</span>
+            <span className={i === trail.length - 1 ? "font-semibold text-[var(--ink)]" : ""}>{label}</span>
           )}
         </span>
       ))}

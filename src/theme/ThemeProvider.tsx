@@ -29,10 +29,10 @@ export interface Branding {
 
 export const DEFAULT_BRANDING: Branding = {
   app_name: "HireLogics",
-  colors: { primary: "#1c7975", secondary: "#2563eb", accent: "#3b82f6", text: "#111827", sidebar_bg: "#0b2240", sidebar_text: "#cbd5e1", background: "#f4f7fb" },
-  dark: { primary: "", background: "#0b1120", surface: "#111827", sidebar_bg: "#070f1f" },
+  colors: { primary: "#1A1D24", secondary: "#507DA5", accent: "#507DA5", text: "#171B24", sidebar_bg: "#1A1D24", sidebar_text: "#E5E7EB", background: "#F5F6F8" },
+  dark: { primary: "", background: "#0b1120", surface: "#111827", sidebar_bg: "#111827" },
   dark_mode: "user_choice",
-  font_family: "Inter",
+  font_family: "Plus Jakarta Sans",
   radius: "md",
   logo_url: "",
   logo_dark_url: "",
@@ -74,7 +74,7 @@ const writeCache = (b: Branding) => {
   }
 };
 
-const loadedFonts = new Set<string>(["Inter"]);
+const loadedFonts = new Set<string>(["Plus Jakarta Sans"]);
 function loadFont(family: string) {
   if (!family || loadedFonts.has(family)) return;
   loadedFonts.add(family);
@@ -94,6 +94,16 @@ function setFavicon(url: string) {
   if (url) link.href = url;
 }
 
+const DARK_MODE_FALLBACK_BRAND = "#46729B";
+
+/** True for colours too dark to show as buttons or links on a dark background. */
+function isNearBlack(hex: string): boolean {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return false;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 60;
+}
+
 /** Writes a branding onto the page. Exported for the Branding screen's live preview of a scoped element. */
 export function brandingVars(b: Branding): Record<string, string> {
   const vars: Record<string, string> = {
@@ -102,10 +112,12 @@ export function brandingVars(b: Branding): Record<string, string> {
     "--light-sidebar-bg": b.colors.sidebar_bg,
     "--light-sidebar-text": b.colors.sidebar_text,
     "--light-bg": b.colors.background,
-    "--brand-font": `"${b.font_family || "Inter"}"`,
+    "--brand-font": `"${b.font_family || "Plus Jakarta Sans"}"`,
     "--radius-scale": RADIUS[b.radius || "md"] || "1",
   };
   if (b.dark?.primary) vars["--dark-brand"] = b.dark.primary;
+  // A near-black primary (the default Figma look) vanishes on dark pages: use the design's blue there instead.
+  else if (isNearBlack(b.colors.primary)) vars["--dark-brand"] = DARK_MODE_FALLBACK_BRAND;
   if (b.dark?.background) vars["--dark-bg"] = b.dark.background;
   if (b.dark?.surface) vars["--dark-surface"] = b.dark.surface;
   if (b.dark?.sidebar_bg) vars["--dark-sidebar-bg"] = b.dark.sidebar_bg;

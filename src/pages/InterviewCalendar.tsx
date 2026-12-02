@@ -458,7 +458,7 @@ export default function InterviewCalendar() {
 
       {error && <div className="rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</div>}
 
-      <div className="grid items-start gap-4 xl:grid-cols-[1fr_340px]">
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         {tab === "calendar" ? (
         <div>
           {view === "month" ? (
