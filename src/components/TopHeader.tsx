@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type FormEvent } from 'react';
+import { useState, useEffect, useMemo, useRef, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -29,7 +29,9 @@ import type { DashboardNotification } from '../types/dashboard';
 import { clearBrandingCache, useTheme } from '../theme/ThemeProvider';
 import { loginPath } from '../theme/brandingCache';
 import CommandPalette from './shell/CommandPalette';
-import { allowed, getStoredUser, isPlatformMode, roleLabel } from './shell/navigation';
+import { Avatar } from './ui/Avatar';
+import { allowed, getStoredUser, isPlatformMode, pageMetaFor, roleLabel, usesShellTitle } from './shell/navigation';
+import Breadcrumb from './shell/Breadcrumb';
 
 const STORAGE_READ_NOTIFS_KEY = 'dashboard_read_notifs_v1';
 
@@ -67,8 +69,7 @@ export function TopHeader() {
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
-  const helpRef = useRef<HTMLDivElement>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
   // Ctrl+K / ⌘K opens the search from anywhere.
@@ -86,6 +87,11 @@ export function TopHeader() {
   const [accountModal, setAccountModal] = useState<'profile' | 'password' | null>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+  const storedUser = getStoredUser();
+  const pageMeta = useMemo(
+    () => pageMetaFor(location.pathname, location.search, getStoredUser()),
+    [location.pathname, location.search]
+  );
 
   const openAccountModal = (kind: 'profile' | 'password') => {
     setProfileOpen(false);
@@ -156,12 +162,12 @@ export function TopHeader() {
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!notifOpen && !profileOpen && !helpOpen) return;
+    if (!notifOpen && !profileOpen && !shortcutsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setNotifOpen(false);
         setProfileOpen(false);
-        setHelpOpen(false);
+        setShortcutsOpen(false);
       }
     };
     const onClick = (e: MouseEvent) => {
@@ -171,9 +177,6 @@ export function TopHeader() {
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
         setProfileOpen(false);
       }
-      if (helpRef.current && !helpRef.current.contains(e.target as Node)) {
-        setHelpOpen(false);
-      }
     };
     window.addEventListener('keydown', onKeyDown);
     document.addEventListener('mousedown', onClick);
@@ -181,7 +184,7 @@ export function TopHeader() {
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onClick);
     };
-  }, [notifOpen, profileOpen, helpOpen]);
+  }, [notifOpen, profileOpen, shortcutsOpen]);
 
   const unreadCount = notifications.filter((n) => !readIds.has(n.id)).length;
 
@@ -222,43 +225,43 @@ export function TopHeader() {
     navigate(loginPath());
   };
 
-  const initials =
-    userName
-      .split(' ')
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((part) => part.charAt(0).toUpperCase())
-      .join('') || 'U';
-
+  const platformMode = isPlatformMode(storedUser);
 
   return (
-    <header className="h-[68px] shrink-0 bg-white border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
-      {/* Left: search (Ctrl+K) */}
-      <button
-        type="button"
-        onClick={() => setSearchOpen(true)}
-        className="flex h-10 w-full max-w-md items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-left text-sm text-slate-400 transition-colors hover:border-slate-300 hover:bg-white cursor-pointer"
-      >
-        <Search size={16} className="shrink-0" />
-        <span className="flex-1 truncate">{isPlatformMode(JSON.parse(localStorage.getItem('user') || 'null')) ? 'Search companies, pages…' : 'Search candidates, jobs, pages…'}</span>
-        <kbd className="hidden rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-500 sm:inline">{isMac ? '⌘ K' : 'Ctrl + K'}</kbd>
-      </button>
-      <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
+    <header className="mb-4 md:mb-5 flex flex-wrap items-center justify-between gap-3 md:gap-4">
+      {/* Left: Route Page Title & Subtitle */}
+      {usesShellTitle(location.pathname, storedUser) ? (
+        <div className="min-w-0">
+          <h1 className="text-[26px] sm:text-[34px] leading-[1.24] font-semibold tracking-[-0.025em] text-[var(--ink)]">
+            {pageMeta.title}
+          </h1>
+          <p className="mt-0.5 text-[14px] sm:text-[16px] text-[var(--muted)] leading-snug">
+            {pageMeta.subtitle}
+          </p>
+        </div>
+      ) : (
+        <div className="min-w-0">
+          <Breadcrumb />
+        </div>
+      )}
 
-      {/* Right: Theme, Notifications Bell, User Avatar */}
-      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-        {/* Theme Toggle (only when the company lets each user choose) */}
-        {canToggleDark && (
+      {/* Right: Search pill, Notification bell, Profile pill */}
+      <div className="flex items-center gap-2.5 flex-wrap justify-end ml-auto">
         <button
           type="button"
-          onClick={toggleDark}
-          title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-          aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+          onClick={() => setSearchOpen(true)}
+          aria-label={platformMode ? 'Search companies, pages' : 'Search jobs, candidates'}
+          className="flex h-[46px] sm:h-[50px] w-full sm:w-[260px] lg:w-[290px] items-center gap-2.5 rounded-full bg-[var(--surface)] border border-[var(--line)]/70 px-[18px] text-left text-[15px] text-[var(--muted)] shadow-[var(--card-shadow)] transition-colors hover:bg-[var(--hover-bg)] cursor-pointer"
         >
-          {darkMode ? <Sun size={15} className="text-amber-500" /> : <Moon size={15} />}
+          <Search size={17} className="shrink-0" />
+          <span className="flex-1 truncate">
+            {platformMode ? 'Search companies…' : 'Search jobs, candidates…'}
+          </span>
+          <kbd className="hidden rounded-md border border-[var(--line)] bg-[var(--hover-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted)] sm:inline">
+            {isMac ? '⌘K' : 'Ctrl+K'}
+          </kbd>
         </button>
-        )}
+        <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
 
         {/* Notifications Bell with Unread Badge */}
         <div ref={notifRef} className="relative">
@@ -270,11 +273,11 @@ export function TopHeader() {
             }}
             aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
             aria-expanded={notifOpen}
-            className="relative h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+            className="relative w-[46px] h-[46px] sm:w-[50px] sm:h-[50px] flex items-center justify-center rounded-full bg-[var(--surface)] border border-[var(--line)]/70 text-[var(--ink)] shadow-[var(--card-shadow)] hover:bg-[var(--hover-bg)] transition-colors cursor-pointer"
           >
-            <Bell size={15} />
+            <Bell size={19} />
             {unreadCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold leading-none flex items-center justify-center tabular-nums shadow-xs">
+              <span className="absolute -top-0.5 -right-0.5 min-w-[22px] h-[22px] px-1 rounded-full bg-[#8A5F77] text-white text-[12px] font-bold leading-none flex items-center justify-center tabular-nums shadow-xs">
                 {unreadCount > 99 ? '99+' : unreadCount}
               </span>
             )}
@@ -284,13 +287,13 @@ export function TopHeader() {
             <div
               role="dialog"
               aria-label="Notifications"
-              className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl border border-slate-200 shadow-xl shadow-slate-900/10 overflow-hidden z-50"
+              className="absolute right-0 mt-2 w-80 sm:w-96 bg-[var(--surface)] rounded-[18px] border border-[var(--line)] shadow-[var(--card-shadow)] overflow-hidden z-50"
             >
-              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div className="px-4 py-3 border-b border-[var(--line)] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-xs font-semibold text-slate-900">Notifications</h3>
+                  <h3 className="text-[13.5px] font-semibold text-[var(--ink)]">Notifications</h3>
                   {unreadCount > 0 && (
-                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 tabular-nums">
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--pk)] text-[#764C64] tabular-nums">
                       {unreadCount} new
                     </span>
                   )}
@@ -299,15 +302,15 @@ export function TopHeader() {
                   <button
                     type="button"
                     onClick={markAllRead}
-                    className="text-[11px] font-medium text-indigo-600 hover:text-indigo-700 inline-flex items-center gap-1"
+                    className="text-[12px] font-semibold text-[var(--bl)] hover:underline inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <CheckCheck size={12} />
+                    <CheckCheck size={13} />
                     <span>Mark all read</span>
                   </button>
                 )}
               </div>
 
-              <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+              <div className="max-h-80 overflow-y-auto divide-y divide-[var(--line)]">
                 {notifications.length > 0 ? (
                   notifications.map((n) => {
                     const isRead = readIds.has(n.id);
@@ -320,8 +323,8 @@ export function TopHeader() {
                           setNotifOpen(false);
                           if (n.actionPath) navigate(n.actionPath);
                         }}
-                        className={`w-full px-4 py-3 text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5 ${
-                          isRead ? 'opacity-65' : 'bg-indigo-50/20'
+                        className={`w-full px-4 py-3 text-left hover:bg-[var(--hover-bg)] transition-colors flex items-start gap-2.5 cursor-pointer ${
+                          isRead ? 'opacity-65' : 'bg-[var(--pe)]/20'
                         }`}
                       >
                         <span
@@ -329,14 +332,14 @@ export function TopHeader() {
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-800 leading-snug">
+                            <span className="text-[13px] font-semibold text-[var(--ink)] leading-snug">
                               {n.title}
                             </span>
-                            <span className="text-[10px] text-slate-400 shrink-0 tabular-nums">
+                            <span className="text-[11px] text-[var(--muted)] shrink-0 tabular-nums">
                               {n.time}
                             </span>
                           </div>
-                          <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                          <p className="text-[12px] text-[var(--muted)] mt-0.5 leading-snug">
                             {n.description}
                           </p>
                         </div>
@@ -344,7 +347,7 @@ export function TopHeader() {
                     );
                   })
                 ) : (
-                  <div className="py-8 text-center text-xs text-slate-400">
+                  <div className="py-8 text-center text-xs text-[var(--muted)]">
                     You&apos;re all caught up — no notifications.
                   </div>
                 )}
@@ -353,30 +356,7 @@ export function TopHeader() {
           )}
         </div>
 
-        {/* Help */}
-        <div ref={helpRef} className="relative">
-          <button
-            type="button"
-            onClick={() => { setHelpOpen((v) => !v); setNotifOpen(false); setProfileOpen(false); }}
-            aria-label="Help"
-            aria-expanded={helpOpen}
-            className="h-9 w-9 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-          >
-            <HelpCircle size={17} />
-          </button>
-          {helpOpen && (
-            <div className="absolute right-0 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600 shadow-xl z-50">
-              <p className="mb-2 text-xs font-semibold text-slate-900">Shortcuts</p>
-              <div className="flex items-center justify-between py-1"><span>Search anything</span><kbd className="rounded border border-slate-200 px-1.5 text-[11px]">{isMac ? '⌘ K' : 'Ctrl + K'}</kbd></div>
-              <div className="flex items-center justify-between py-1"><span>Close a pop-up</span><kbd className="rounded border border-slate-200 px-1.5 text-[11px]">Esc</kbd></div>
-              <p className="mt-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">Need help? Ask your company administrator{branding.app_name ? ` or the ${branding.app_name} team` : ''}.</p>
-            </div>
-          )}
-        </div>
-
-        <span className="hidden h-8 w-px bg-slate-200 sm:block" />
-
-        {/* User Avatar + Dropdown */}
+        {/* User Avatar + Profile Pill Dropdown */}
         <div ref={profileRef} className="relative">
           <button
             type="button"
@@ -385,77 +365,166 @@ export function TopHeader() {
               setNotifOpen(false);
             }}
             aria-expanded={profileOpen}
-            className="flex items-center gap-2.5 pl-1 pr-2 py-1 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"
+            aria-haspopup="menu"
+            className="flex items-center gap-2.5 h-[48px] sm:h-[54px] pl-[7px] pr-[14px] rounded-full bg-[var(--surface)] border border-[var(--line)]/70 shadow-[var(--card-shadow)] hover:bg-[var(--hover-bg)] transition-colors cursor-pointer"
             title={`${userName || 'User'} (${userRole})`}
           >
-            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-indigo-600 to-violet-600 text-white font-semibold text-xs flex items-center justify-center shadow-xs shrink-0">
-              {initials}
+            <Avatar name={userName || 'User'} variant="gradient" size="md" />
+            <div className="hidden sm:block text-left leading-tight">
+              <div className="text-[15px] font-semibold text-[var(--ink)] max-w-[160px] truncate leading-[1.2]">
+                {userName || 'User'}
+              </div>
+              <div className="text-[13px] text-[var(--muted)] leading-[1.2]">{userRole}</div>
             </div>
-            <div className="hidden lg:block text-left leading-tight">
-              <div className="text-sm font-semibold text-slate-900 max-w-[160px] truncate">{userName || 'User'}</div>
-              <div className="text-xs text-slate-500">{userRole}</div>
-            </div>
-            <ChevronDown size={14} className="text-slate-400 hidden sm:block" />
+            <ChevronDown size={15} className="text-[var(--muted)] shrink-0" />
           </button>
 
           {profileOpen && (
-            <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl border border-slate-200 shadow-xl shadow-slate-900/10 py-1.5 z-50">
-              <div className="px-3.5 py-2 border-b border-slate-100">
-                <div className="text-xs font-semibold text-slate-900 truncate">
+            <div
+              role="menu"
+              className="absolute right-0 mt-2 w-60 bg-[var(--surface)] rounded-[18px] border border-[var(--line)] shadow-[var(--card-shadow)] p-1.5 z-50"
+            >
+              <div className="px-3 py-2 border-b border-[var(--line)] mb-1">
+                <div className="text-[13.5px] font-semibold text-[var(--ink)] truncate">
                   {userName || 'User'}
                 </div>
                 {userEmail && (
-                  <div className="text-[11px] text-slate-400 truncate">{userEmail}</div>
+                  <div className="text-[12px] text-[var(--muted)] truncate">{userEmail}</div>
                 )}
-                <div className="text-[10px] font-semibold text-indigo-600 uppercase tracking-wider mt-0.5">
+                <div className="text-[11px] font-semibold text-[var(--bl)] uppercase tracking-wider mt-0.5">
                   {userRole}
                 </div>
               </div>
 
               <button
                 type="button"
+                role="menuitem"
                 onClick={() => openAccountModal('profile')}
-                className="w-full px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors"
+                className="w-full px-3 py-2 rounded-[12px] text-left text-[13.5px] font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)] flex items-center gap-2.5 transition-colors cursor-pointer"
               >
-                <User size={13} className="text-slate-400" />
+                <User size={15} className="text-[var(--muted)]" />
                 <span>My profile</span>
               </button>
 
               <button
                 type="button"
+                role="menuitem"
                 onClick={() => openAccountModal('password')}
-                className="w-full px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors"
+                className="w-full px-3 py-2 rounded-[12px] text-left text-[13.5px] font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)] flex items-center gap-2.5 transition-colors cursor-pointer"
               >
-                <KeyRound size={13} className="text-slate-400" />
+                <KeyRound size={15} className="text-[var(--muted)]" />
                 <span>Change password</span>
               </button>
 
-              {allowed(getStoredUser(), 'settings') && (
+              {canToggleDark && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    navigate('/settings');
-                  }}
-                  className="w-full px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors"
+                  role="menuitem"
+                  onClick={toggleDark}
+                  className="w-full px-3 py-2 rounded-[12px] text-left text-[13.5px] font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)] flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
-                  <Settings size={13} className="text-slate-400" />
-                  <span>Settings</span>
+                  {darkMode ? (
+                    <Sun size={15} className="text-amber-500" />
+                  ) : (
+                    <Moon size={15} className="text-[var(--muted)]" />
+                  )}
+                  <span>{darkMode ? 'Light mode' : 'Dark mode'}</span>
                 </button>
               )}
 
               <button
                 type="button"
-                onClick={handleLogout}
-                className="w-full px-3.5 py-2 text-left text-xs text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors"
+                role="menuitem"
+                onClick={() => {
+                  setProfileOpen(false);
+                  setShortcutsOpen(true);
+                }}
+                className="w-full px-3 py-2 rounded-[12px] text-left text-[13.5px] font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)] flex items-center gap-2.5 transition-colors cursor-pointer"
               >
-                <LogOut size={13} />
+                <HelpCircle size={15} className="text-[var(--muted)]" />
+                <span>Keyboard shortcuts</span>
+              </button>
+
+              {allowed(getStoredUser(), 'settings') && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    navigate('/settings');
+                  }}
+                  className="w-full px-3 py-2 rounded-[12px] text-left text-[13.5px] font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Settings size={15} className="text-[var(--muted)]" />
+                  <span>Settings</span>
+                </button>
+              )}
+
+              <hr className="my-1 border-0 border-t border-[var(--line)]" />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleLogout}
+                className="w-full px-3 py-2 rounded-[12px] text-left text-[13.5px] font-medium text-[#8A4B5E] dark:text-rose-400 hover:bg-[var(--hover-bg)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <LogOut size={15} />
                 <span>Logout</span>
               </button>
             </div>
           )}
         </div>
       </div>
+
+      {shortcutsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4"
+          onClick={() => setShortcutsOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="shortcuts-title"
+            className="w-full max-w-sm rounded-[20px] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--card-shadow)] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-4">
+              <div className="flex items-center gap-2">
+                <HelpCircle className="w-4 h-4 text-[var(--bl)]" />
+                <h3 id="shortcuts-title" className="text-sm font-bold text-[var(--ink)]">
+                  Keyboard shortcuts
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                className="rounded-lg p-1 text-[var(--muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-2.5 text-[13.5px] text-[var(--ink)]">
+              <div className="flex items-center justify-between py-1">
+                <span>Search anything</span>
+                <kbd className="rounded-md border border-[var(--line)] bg-[var(--hover-bg)] px-2 py-0.5 text-xs font-medium">
+                  {isMac ? '⌘ K' : 'Ctrl + K'}
+                </kbd>
+              </div>
+              <div className="flex items-center justify-between py-1">
+                <span>Close a pop-up</span>
+                <kbd className="rounded-md border border-[var(--line)] bg-[var(--hover-bg)] px-2 py-0.5 text-xs font-medium">
+                  Esc
+                </kbd>
+              </div>
+              <p className="mt-2 border-t border-[var(--line)] pt-3 text-xs text-[var(--muted)]">
+                Need help? Ask your company administrator
+                {branding.app_name ? ` or the ${branding.app_name} team` : ''}.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {accountModal === 'profile' && (
         <ProfileModal

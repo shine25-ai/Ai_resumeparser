@@ -21,7 +21,7 @@ import {
  */
 
 const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none";
-const FONTS = ["Inter", "Roboto", "Poppins", "Open Sans", "Lato", "Nunito", "Source Sans 3"];
+const FONTS = ["Plus Jakarta Sans", "Inter", "Roboto", "Poppins", "Open Sans", "Lato", "Nunito", "Source Sans 3"];
 
 const isSuperAdmin = () => {
   try {

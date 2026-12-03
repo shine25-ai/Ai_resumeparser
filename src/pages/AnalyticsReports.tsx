@@ -231,7 +231,7 @@ export default function AnalyticsReports() {
   if (loading && !data) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[480px] gap-3">
-        <Loader2 className="animate-spin text-teal-600" size={32} />
+        <Loader2 className="animate-spin text-indigo-600" size={32} />
         <p className="text-sm text-slate-500 font-medium">Loading reports & analytics...</p>
       </div>
     );
@@ -314,7 +314,7 @@ export default function AnalyticsReports() {
       <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-medium text-slate-500">Hired</span>
-          <div className="w-7 h-7 rounded-lg bg-teal-50 flex items-center justify-center text-teal-600">
+          <div className="w-7 h-7 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600">
             <CheckCircle size={15} />
           </div>
         </div>
@@ -834,7 +834,7 @@ export default function AnalyticsReports() {
               <button
                 onClick={handleDownload}
                 disabled={exporting}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
               >
                 {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                 <span>Download Report</span>
@@ -868,7 +868,7 @@ export default function AnalyticsReports() {
               onClick={() => setActiveTab(tab.id)}
               className={`px-3.5 py-2 rounded-lg whitespace-nowrap transition cursor-pointer ${
                 active
-                  ? "bg-teal-700 text-white font-bold shadow-xs"
+                  ? "bg-indigo-600 text-white font-bold shadow-xs"
                   : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
               }`}
             >
@@ -881,7 +881,7 @@ export default function AnalyticsReports() {
       {activeTab !== "custom" && (
         <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-            <Filter size={14} className="text-teal-600" />
+            <Filter size={14} className="text-indigo-600" />
             <span>Filters</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -934,7 +934,7 @@ export default function AnalyticsReports() {
                   setSelectedJobId("all");
                   setSelectedRecruiterId("all");
                 }}
-                className="text-xs font-semibold text-teal-700 hover:text-teal-800 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 transition cursor-pointer"
+                className="text-xs font-semibold text-indigo-700 hover:text-indigo-800 px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 transition cursor-pointer"
               >
                 Clear
               </button>

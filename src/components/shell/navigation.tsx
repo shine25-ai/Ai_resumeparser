@@ -220,3 +220,174 @@ export function trailFor(items: NavItem[], pathname: string, search: string): st
   if (pathname === "/platform/plans") return ["Companies", "Plans & Billing"];
   return pathname === "/" ? ["Dashboard"] : [];
 }
+
+export interface PageMeta {
+  title: string;
+  subtitle: string;
+}
+
+const COMPANY_PAGE_META: Record<string, PageMeta> = {
+  "/": {
+    title: "Company Dashboard",
+    subtitle: "Monitor recruitment activity, hiring progress and key performance metrics.",
+  },
+  "/job-openings": {
+    title: "Jobs & Openings",
+    subtitle: "Create, manage and track every job opening for your company.",
+  },
+  "/job-openings/new": {
+    title: "Create Job Opening",
+    subtitle: "Configure role details, requirements and interview rounds.",
+  },
+  "/database": {
+    title: "Candidates",
+    subtitle: "Candidate management, profiles and talent database.",
+  },
+  "/applications": {
+    title: "Applications",
+    subtitle: "Review and manage candidate applications across open positions.",
+  },
+  "/upload": {
+    title: "Resume Parser",
+    subtitle: "Upload resumes, verify AI-extracted data and update candidate profiles.",
+  },
+  "/resume-templates": {
+    title: "Resume Templates",
+    subtitle: "Manage standardized resume templates and export formats.",
+  },
+  "/jd-match": {
+    title: "JD Match",
+    subtitle: "Compare candidate profiles against job descriptions with AI scoring.",
+  },
+  "/skills": {
+    title: "Skill Intelligence",
+    subtitle: "Skill matrix, job matching and skill gap analysis.",
+  },
+  "/pipeline": {
+    title: "Recruitment Pipeline",
+    subtitle: "Move applications through configurable hiring stages.",
+  },
+  "/interviews": {
+    title: "Interviews",
+    subtitle: "Schedule interviews, manage panels and record evaluations.",
+  },
+  "/interviews/calendar": {
+    title: "Interview Calendar",
+    subtitle: "View and manage scheduled interview sessions.",
+  },
+  "/interviews/panels": {
+    title: "Interview Panels",
+    subtitle: "Configure interviewer panels and round assignments.",
+  },
+  "/interviews/evaluations": {
+    title: "Evaluation & Scores",
+    subtitle: "Record interview feedback, ratings and hiring recommendations.",
+  },
+  "/analytics": {
+    title: "Reports & Analytics",
+    subtitle: "Company-specific recruitment performance and insights.",
+  },
+  "/career-page": {
+    title: "Career Page",
+    subtitle: "Build, preview and publish your public career page.",
+  },
+  "/career-page/integrate": {
+    title: "Add to Your Website",
+    subtitle: "Embed your career page and open roles onto your company website.",
+  },
+  "/audit-log": {
+    title: "Audit Log",
+    subtitle: "Track administrative and recruitment actions in your workspace.",
+  },
+  "/settings": {
+    title: "Settings",
+    subtitle: "Company-specific configuration and preferences.",
+  },
+};
+
+const PLATFORM_PAGE_META: Record<string, PageMeta> = {
+  "/": {
+    title: "Super Admin Dashboard",
+    subtitle: "Monitor and manage your entire HireLogics recruitment platform.",
+  },
+  "/companies": {
+    title: "Companies",
+    subtitle: "Manage every tenant on the platform — lifecycle, admins, plans and career portals.",
+  },
+  "/companies/new": {
+    title: "Create Company",
+    subtitle: "Set up a new tenant, its administrators and its branded career page.",
+  },
+  "/platform/plans": {
+    title: "Plans & Billing",
+    subtitle: "Subscription plans, limits and tenant subscriptions.",
+  },
+  "/analytics": {
+    title: "Reports",
+    subtitle: "Platform-level analytics and company activity across all tenants.",
+  },
+  "/audit-log": {
+    title: "Audit Logs",
+    subtitle: "System-wide trail of administrative actions.",
+  },
+  "/settings": {
+    title: "Settings",
+    subtitle: "Global configuration, defaults and tenant policies.",
+  },
+};
+
+/**
+ * Pages rebuilt to the Figma layout: the shell header shows their big title and subtitle. Every other page still
+ * draws its own heading, so the header shows only the breadcrumb there (no duplicated title). Add a route here when
+ * its page is rebuilt and its own heading removed.
+ */
+export function usesShellTitle(pathname: string, user: NavUser | null): boolean {
+  if (pathname !== "/") return false;
+  return isPlatformMode(user) || String(user?.role || "").toLowerCase() !== "interviewer";
+}
+
+/** Derives page title and one-line subtitle from the current route and user mode. */
+export function pageMetaFor(pathname: string, search: string, user: NavUser | null): PageMeta {
+  const platform = isPlatformMode(user);
+  const tab = new URLSearchParams(search).get("tab");
+
+  if (pathname === "/" && !platform && String(user?.role || "").toLowerCase() === "interviewer") {
+    return {
+      title: user?.full_name ? `Welcome back, ${user.full_name}` : "Interviewer Dashboard",
+      subtitle: "Your scheduled interview sessions and pending evaluations.",
+    };
+  }
+
+  if (pathname === "/settings") {
+    if (tab === "roles") {
+      return platform
+        ? { title: "Users", subtitle: "Platform and tenant users across all companies." }
+        : { title: "Company Users", subtitle: "Manage users, roles and permissions for your company." };
+    }
+    if (platform && tab === "masters") {
+      return { title: "Master Data", subtitle: "Global taxonomies shared across all tenants." };
+    }
+  }
+
+  if (pathname.startsWith("/candidates/")) {
+    return {
+      title: "Candidate Profile",
+      subtitle: "Full candidate profile, resume details, match scores and interview history.",
+    };
+  }
+
+  if (/^\/job-openings\/[^/]+\/edit$/.test(pathname)) {
+    return {
+      title: "Edit Job Opening",
+      subtitle: "Update job details, requirements and publishing settings.",
+    };
+  }
+
+  const map = platform ? { ...COMPANY_PAGE_META, ...PLATFORM_PAGE_META } : COMPANY_PAGE_META;
+  if (map[pathname]) return map[pathname];
+
+  return {
+    title: platform ? "Super Admin" : "HireLogics",
+    subtitle: "AI-powered applicant tracking and recruitment management.",
+  };
+}

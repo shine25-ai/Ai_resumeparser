@@ -2,7 +2,7 @@
 White-label branding (plan §3).
 
 Three layers, each filling what the one above leaves empty:
-  1. PLATFORM_DEFAULT_BRANDING - built in; the look of the HireLogics mockups (navy sidebar, teal primary).
+  1. PLATFORM_DEFAULT_BRANDING - built in; the look of the HireLogics Figma design (near-black primary, dark brand panels).
   2. The platform's branding   - Platform Settings, set by the super admin (platform name, logo, colours).
   3. A company's branding      - companies.branding, set by that company's admin.
 Each user then picks light or dark, when the company allows it.
@@ -16,20 +16,20 @@ from typing import Any, Dict, Optional
 from app.core.exceptions import BadRequestError
 
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
-FONTS = ("Inter", "Roboto", "Poppins", "Open Sans", "Lato", "Nunito", "Source Sans 3")
+FONTS = ("Plus Jakarta Sans", "Inter", "Roboto", "Poppins", "Open Sans", "Lato", "Nunito", "Source Sans 3")
 RADII = ("sm", "md", "lg")
 DARK_MODES = ("off", "user_choice", "system")
 
 PLATFORM_DEFAULT_BRANDING: Dict[str, Any] = {
     "app_name": "HireLogics",
     "colors": {
-        "primary": "#1c7975",      # buttons, links, active items (the mockups' teal button; 5.2:1 with white text)
+        "primary": "#1a1d24",      # buttons, links, active items (Figma near-black; white text on it is readable)
         "secondary": "#2563eb",    # second buttons, tags, highlights on the careers page
         "accent": "#3b82f6",       # charts, badges
-        "text": "#111827",         # body text on the careers page
-        "sidebar_bg": "#0b2240",   # navy sidebar
-        "sidebar_text": "#cbd5e1",
-        "background": "#f4f7fb",   # page background
+        "text": "#171b24",         # body text on the careers page
+        "sidebar_bg": "#1a1d24",   # dark brand panels (login side panel, careers banners); the staff rail is always white
+        "sidebar_text": "#e5e7eb",
+        "background": "#f5f6f8",   # page background
     },
     "dark": {
         "primary": "",             # empty: the light primary, lightened for dark backgrounds
@@ -38,7 +38,7 @@ PLATFORM_DEFAULT_BRANDING: Dict[str, Any] = {
         "sidebar_bg": "#070f1f",
     },
     "dark_mode": "user_choice",
-    "font_family": "Inter",
+    "font_family": "Plus Jakarta Sans",
     "radius": "md",
     "logo_url": "",
     "logo_dark_url": "",

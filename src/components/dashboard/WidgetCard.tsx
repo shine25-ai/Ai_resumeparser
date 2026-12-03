@@ -30,10 +30,10 @@ export const WidgetCard = React.memo(function WidgetCard({
 }: WidgetCardProps) {
   return (
     <div
-      className={`bg-white rounded-2xl border border-slate-200/85 shadow-[0_1px_3px_rgba(15,23,42,0.04),0_8px_24px_-14px_rgba(79,70,229,0.10)] flex flex-col justify-between h-full overflow-hidden ${className}`}
+      className={`bg-[var(--surface)] rounded-[var(--card-radius)] border border-[var(--line)] shadow-[var(--card-shadow)] flex flex-col justify-between h-full overflow-hidden ${className}`}
     >
       <div className="min-w-0 flex-1 flex flex-col">
-        <div className="flex items-start justify-between gap-3 px-5 sm:px-6 py-4 bg-slate-50/80 border-b border-slate-200/75">
+        <div className="flex items-start justify-between gap-3 px-5 sm:px-6 py-4 border-b border-[var(--line)]">
           <div className="flex items-start gap-2.5 flex-1 min-w-0">
             {icon && (
               <div
@@ -43,11 +43,11 @@ export const WidgetCard = React.memo(function WidgetCard({
               </div>
             )}
             <div className="min-w-0">
-              <h2 className="text-[14.5px] font-bold text-slate-900 tracking-[-0.015em] leading-snug">
+              <h2 className="text-[16px] font-semibold text-[var(--ink)] tracking-[-0.01em] leading-snug">
                 {title}
               </h2>
               {subtitle && (
-                <p className="text-xs text-slate-600 mt-0.5 leading-snug">{subtitle}</p>
+                <p className="text-[13px] text-[var(--muted)] mt-0.5 leading-snug">{subtitle}</p>
               )}
             </div>
           </div>

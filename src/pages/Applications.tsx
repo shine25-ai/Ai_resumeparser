@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, CircleDashed, ClipboardCheck, Copy, Download, ExternalLink,
@@ -56,8 +56,9 @@ export function StagePill({ name, colour }: { name: string; colour?: string }) {
   const hex = colour && /^#[0-9a-f]{6}$/i.test(colour) ? colour : undefined;
   return (
     <span
-      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${hex ? "" : "bg-slate-100 text-slate-700"}`}
-      style={hex ? { backgroundColor: `${hex}1f`, color: hex } : undefined}
+      // Text is the stage colour darkened (lightened in dark mode) so yellow, sky or green stay readable on the tint.
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${hex ? "bg-[color-mix(in_oklab,var(--stage)_12%,transparent)] text-[color-mix(in_oklab,var(--stage)_55%,black)] dark:text-[color-mix(in_oklab,var(--stage)_45%,white)]" : "bg-slate-100 text-slate-700"}`}
+      style={hex ? ({ "--stage": hex } as CSSProperties) : undefined}
     >
       <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: hex || "#94a3b8" }} />
       {name}

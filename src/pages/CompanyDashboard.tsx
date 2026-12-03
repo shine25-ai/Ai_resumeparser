@@ -1,27 +1,29 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  ArrowRight,
+  Award,
   Briefcase,
-  Users,
-  Inbox,
   Calendar,
-  CheckCircle,
+  ChevronDown,
   Clock,
-  Plus,
-  Star,
   Loader2,
+  Mail,
+  Plus,
   RefreshCw,
-  TrendingUp,
-  TrendingDown,
+  Star,
+  Users,
+  Video,
+  X,
 } from "lucide-react";
 import {
-  LineChart,
+  CartesianGrid,
   Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
 } from "recharts";
 import {
   fetchCompanyDashboard,
@@ -32,292 +34,672 @@ import {
   getDashboardPipeline,
   type DashboardFilterQuery,
 } from "../utils/Api";
+import { fetchCompanies, type Company } from "../utils/jobsApi";
 import { allowed, getStoredUser } from "../components/shell/navigation";
+import { useTheme } from "../theme/ThemeProvider";
 import CandidateMixCard, { type DistributionSlice } from "../components/dashboard/CandidateMixCard";
+import {
+  Avatar,
+  Button,
+  Card,
+  CardFooter,
+  CardHeader,
+  KpiCard,
+  KpiRow,
+  PillTabs,
+  StatusPill,
+} from "../components/ui";
 
-function renderChangePct(pct: number | null | undefined, invertPositive = false) {
-  if (pct === null || pct === undefined || Number.isNaN(pct)) return null;
-  const isPositive = invertPositive ? pct <= 0 : pct >= 0;
-  const colorClass = pct === 0 ? "text-slate-500" : isPositive ? "text-emerald-600" : "text-rose-600";
-  const prefix = pct > 0 ? "+" : "";
+type RangeMode = "7" | "30" | "90" | "custom";
+
+interface SeriesConfig {
+  key: "applications" | "interviews" | "hires";
+  label: string;
+  color: string;
+}
+
+const TREND_SERIES: SeriesConfig[] = [
+  { key: "applications", label: "Applications", color: "#507DA5" },
+  { key: "interviews", label: "Interviews", color: "#A57D94" },
+  { key: "hires", label: "Hires", color: "#638B79" },
+];
+
+const FUNNEL_COLORS = ["#507DA5", "#638B79", "#A57D94", "#C18A62", "#343B46"];
+const FUNNEL_WIDTHS = [100, 82, 64, 46, 28];
+
+function toIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function formatShortDate(iso: string): string {
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+}
+
+function formatDelta(pct: number | null | undefined, invertPositive = false) {
+  if (pct === null || pct === undefined || Number.isNaN(pct) || pct === 0) return null;
+  const good = invertPositive ? pct < 0 : pct > 0;
   return (
-    <div className={`flex items-center gap-1 text-[11px] font-semibold mt-2 ${colorClass}`}>
-      {pct < 0 ? <TrendingDown size={12} /> : <TrendingUp size={12} />}
-      <span>
-        {prefix}
-        {pct}%
-      </span>
+    <span
+      className={`font-semibold tabular-nums ${
+        good ? "text-[#3A6350] dark:text-emerald-400" : "text-[#8A4B5E] dark:text-rose-400"
+      }`}
+    >
+      {pct > 0 ? `+${pct}%` : `${pct}%`}
+    </span>
+  );
+}
+
+function buildDistributionQuery(
+  rangeMode: RangeMode,
+  customFrom: string,
+  customTo: string
+): DashboardFilterQuery {
+  const tzOffset = new Date().getTimezoneOffset();
+  if (rangeMode === "7") return { dateRange: "7d", tzOffset };
+  if (rangeMode === "30") return { dateRange: "30d", tzOffset };
+  if (rangeMode === "90") return { dateRange: "90d", tzOffset };
+  return {
+    dateRange: "custom",
+    startDate: customFrom,
+    endDate: customTo,
+    tzOffset,
+  };
+}
+
+function TrendTooltip({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: Array<{ name?: string; value?: number; color?: string }>;
+  label?: string;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  return (
+    <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-[13.5px] leading-snug shadow-[var(--card-shadow)] min-w-[172px]">
+      <div className="font-semibold text-[var(--ink)] mb-1.5">{label}</div>
+      <div className="space-y-1">
+        {payload.map((entry) => (
+          <div key={entry.name} className="flex items-center justify-between gap-4">
+            <span className="inline-flex items-center gap-2 text-[var(--muted)]">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: entry.color }}
+              />
+              {entry.name}
+            </span>
+            <span className="font-semibold text-[var(--ink)] tabular-nums">
+              {Number(entry.value ?? 0).toLocaleString()}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
-function buildDistributionQuery(rangeDays: number): DashboardFilterQuery {
-  const tzOffset = new Date().getTimezoneOffset();
-  if (rangeDays === 7) return { dateRange: "7d", tzOffset };
-  if (rangeDays === 30) return { dateRange: "30d", tzOffset };
-  if (rangeDays === 90) return { dateRange: "90d", tzOffset };
-  const end = new Date();
-  const start = new Date(end.getTime() - rangeDays * 86_400_000);
-  const fmt = (d: Date) => d.toISOString().slice(0, 10);
-  return { dateRange: "custom", startDate: fmt(start), endDate: fmt(end), tzOffset };
-}
-
 export default function CompanyDashboard() {
   const navigate = useNavigate();
-  const [days, setDays] = useState<number>(30);
+  const { logo } = useTheme();
+  const [rangeMode, setRangeMode] = useState<RangeMode>("30");
+  const [customFrom, setCustomFrom] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 13);
+    return toIsoDate(d);
+  });
+  const [customTo, setCustomTo] = useState<string>(() => toIsoDate(new Date()));
+
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [draftFrom, setDraftFrom] = useState(customFrom);
+  const [draftTo, setDraftTo] = useState(customTo);
+  const [customError, setCustomError] = useState<string | null>(null);
+
   const [loading, setLoading] = useState<boolean>(true);
   const [data, setData] = useState<CompanyDashboardData | null>(null);
+  const [companyInfo, setCompanyInfo] = useState<Company | null>(null);
   const [statusMix, setStatusMix] = useState<DistributionSlice[]>([]);
   const [seniorityMix, setSeniorityMix] = useState<DistributionSlice[]>([]);
   const [domainMix, setDomainMix] = useState<DistributionSlice[]>([]);
   const [mixLoading, setMixLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [hiddenSeries, setHiddenSeries] = useState<Record<string, boolean>>({});
 
   const currentUser = getStoredUser();
   const userCompany = currentUser?.company_name || "";
   const canCreateJob = allowed(currentUser, "jobs:create");
 
-  const loadData = async (rangeDays: number) => {
-    setLoading(true);
-    setMixLoading(true);
-    setError(null);
-    const distQuery = buildDistributionQuery(rangeDays);
-    const [dashRes, distRes, pipeRes] = await Promise.allSettled([
-      fetchCompanyDashboard(rangeDays),
-      getDashboardDistributions(distQuery),
-      getDashboardPipeline(distQuery),
-    ]);
+  useEffect(() => {
+    let active = true;
+    fetchCompanies()
+      .then((list) => {
+        if (!active || !Array.isArray(list) || list.length === 0) return;
+        const match =
+          list.find((c) => c.id === currentUser?.company_id) || list[0];
+        if (match) setCompanyInfo(match);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [currentUser?.company_id]);
 
-    if (dashRes.status === "fulfilled") {
-      setData(dashRes.value);
-    } else {
-      setError((dashRes.reason as any)?.message || "Failed to load company dashboard");
-    }
+  const effectiveDays = useMemo(() => {
+    if (rangeMode !== "custom") return Number(rangeMode);
+    const a = new Date(`${customFrom}T00:00:00`);
+    const b = new Date(`${customTo}T00:00:00`);
+    const diff = Math.round((b.getTime() - a.getTime()) / 86_400_000) + 1;
+    return Number.isFinite(diff) && diff > 0 ? diff : 30;
+  }, [rangeMode, customFrom, customTo]);
 
-    if (distRes.status === "fulfilled") {
-      const d = distRes.value || {};
-      setSeniorityMix(Array.isArray(d.seniorityDistribution) ? d.seniorityDistribution : []);
-      setDomainMix(Array.isArray(d.domainDistribution) ? d.domainDistribution : []);
-      const inlineStatus = d.statusData || d.statusDistribution;
-      if (Array.isArray(inlineStatus)) {
-        setStatusMix(inlineStatus);
-      } else if (pipeRes.status === "fulfilled") {
-        setStatusMix(Array.isArray(pipeRes.value?.statusData) ? pipeRes.value.statusData : []);
+  const loadData = useCallback(
+    async (mode: RangeMode, from: string, to: string) => {
+      setLoading(true);
+      setMixLoading(true);
+      setError(null);
+
+      const daysArg =
+        mode === "custom"
+          ? Math.max(
+              1,
+              Math.round(
+                (new Date(`${to}T00:00:00`).getTime() -
+                  new Date(`${from}T00:00:00`).getTime()) /
+                  86_400_000
+              ) + 1
+            )
+          : Number(mode);
+
+      const distQuery = buildDistributionQuery(mode, from, to);
+
+      const [dashRes, distRes, pipeRes] = await Promise.allSettled([
+        mode === "custom"
+          ? fetchCompanyDashboard(daysArg, from, to)
+          : fetchCompanyDashboard(daysArg),
+        getDashboardDistributions(distQuery),
+        getDashboardPipeline(distQuery),
+      ]);
+
+      if (dashRes.status === "fulfilled") {
+        setData(dashRes.value);
       } else {
-        setStatusMix([]);
+        setError(
+          (dashRes.reason as Error)?.message || "Failed to load company dashboard"
+        );
       }
-    } else {
-      setSeniorityMix([]);
-      setDomainMix([]);
-      if (pipeRes.status === "fulfilled") {
-        setStatusMix(Array.isArray(pipeRes.value?.statusData) ? pipeRes.value.statusData : []);
-      } else {
-        setStatusMix([]);
-      }
-    }
 
-    setLoading(false);
-    setMixLoading(false);
-  };
+      if (distRes.status === "fulfilled") {
+        const d = distRes.value || {};
+        setSeniorityMix(
+          Array.isArray(d.seniorityDistribution) ? d.seniorityDistribution : []
+        );
+        setDomainMix(
+          Array.isArray(d.domainDistribution) ? d.domainDistribution : []
+        );
+        const inlineStatus = d.statusData || d.statusDistribution;
+        if (Array.isArray(inlineStatus)) {
+          setStatusMix(inlineStatus);
+        } else if (pipeRes.status === "fulfilled") {
+          setStatusMix(
+            Array.isArray(pipeRes.value?.statusData)
+              ? pipeRes.value.statusData
+              : []
+          );
+        } else {
+          setStatusMix([]);
+        }
+      } else {
+        setSeniorityMix([]);
+        setDomainMix([]);
+        if (pipeRes.status === "fulfilled") {
+          setStatusMix(
+            Array.isArray(pipeRes.value?.statusData)
+              ? pipeRes.value.statusData
+              : []
+          );
+        } else {
+          setStatusMix([]);
+        }
+      }
+
+      setLoading(false);
+      setMixLoading(false);
+    },
+    []
+  );
 
   useEffect(() => {
-    loadData(days);
-  }, [days]);
+    void loadData(rangeMode, customFrom, customTo);
+  }, [loadData, rangeMode, customFrom, customTo]);
+
+  const openCustomRangeModal = () => {
+    setDraftFrom(customFrom);
+    setDraftTo(customTo);
+    setCustomError(null);
+    setCustomModalOpen(true);
+  };
+
+  const handleRangeChange = (next: RangeMode) => {
+    if (next === "custom") {
+      openCustomRangeModal();
+      return;
+    }
+    setRangeMode(next);
+  };
+
+  const applyCustomRange = () => {
+    if (!draftFrom || !draftTo) {
+      setCustomError("Select both dates.");
+      return;
+    }
+    const a = new Date(`${draftFrom}T00:00:00`);
+    const b = new Date(`${draftTo}T00:00:00`);
+    const today = new Date(`${toIsoDate(new Date())}T00:00:00`);
+    if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) {
+      setCustomError("Enter valid dates.");
+      return;
+    }
+    if (a > b) {
+      setCustomError("“From” must be on or before “To”.");
+      return;
+    }
+    if (b > today) {
+      setCustomError("Future dates are not available.");
+      return;
+    }
+    if ((b.getTime() - a.getTime()) / 86_400_000 > 364) {
+      setCustomError("Range cannot exceed 365 days.");
+      return;
+    }
+    setCustomFrom(draftFrom);
+    setCustomTo(draftTo);
+    setRangeMode("custom");
+    setCustomModalOpen(false);
+  };
+
+  const toggleSeries = (key: string) => {
+    const visibleCount = TREND_SERIES.filter((s) => !hiddenSeries[s.key]).length;
+    if (!hiddenSeries[key] && visibleCount <= 1) return;
+    setHiddenSeries((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const rangeLabel = useMemo(() => {
+    if (rangeMode === "custom") {
+      return `${formatShortDate(customFrom)} – ${formatShortDate(customTo)}`;
+    }
+    return `Last ${effectiveDays} Days`;
+  }, [rangeMode, customFrom, customTo, effectiveDays]);
 
   if (loading && !data) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[480px] gap-3">
-        <Loader2 className="animate-spin text-teal-600" size={32} />
-        <p className="text-sm text-slate-500 font-medium">Loading company dashboard...</p>
+      <div className="flex flex-col items-center justify-center min-h-[420px] gap-3">
+        <Loader2 className="animate-spin text-[var(--bl)]" size={32} />
+        <p className="text-sm text-[var(--muted)] font-medium">
+          Loading company dashboard...
+        </p>
       </div>
     );
   }
 
   const kpis = data?.kpis;
+  const displayCompanyName = companyInfo?.name || userCompany;
+  const companySubParts = [
+    companyInfo?.industry,
+    companyInfo?.plan ? `${companyInfo.plan} plan` : null,
+  ].filter(Boolean);
+
+  const funnel = data?.funnel || [];
+  const funnelTop = funnel[0]?.count ?? 0;
+  const funnelBottom = funnel[funnel.length - 1]?.count ?? 0;
+  const overallConversionPct =
+    funnelTop > 0 ? ((funnelBottom / funnelTop) * 100).toFixed(1) : "0.0";
 
   return (
-    <div className="max-w-[1440px] mx-auto space-y-6 pb-12 font-sans text-slate-900">
-      {/* ── Top Header ───────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Company Dashboard{userCompany ? ` – ${userCompany}` : ""}
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Recruitment overview, hiring progress and key metrics
-          </p>
-        </div>
+    <div className="space-y-5 pb-6">
+      {/* ── Row 0: Company context + header actions ───────────────── */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {displayCompanyName ? (
+          <div className="flex items-center gap-3 min-w-0">
+            <Avatar
+              name={displayCompanyName}
+              src={logo || companyInfo?.logo_url || undefined}
+              size="lg"
+              shape="rounded"
+              variant="pastel"
+            />
+            <div className="min-w-0">
+              <div className="text-[17px] font-semibold leading-tight text-[var(--ink)] truncate">
+                {displayCompanyName}
+              </div>
+              {companySubParts.length > 0 && (
+                <div className="text-[14px] text-[var(--muted)] leading-tight mt-0.5 truncate">
+                  {companySubParts.join(" · ")}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div />
+        )}
 
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-xs">
-            <Calendar size={15} className="text-slate-500" />
+        <div className="flex flex-wrap items-center gap-2.5 ml-auto">
+          <div className="relative inline-flex items-center">
+            <Calendar
+              size={16}
+              className="pointer-events-none absolute left-4 text-[var(--muted)]"
+            />
             <select
               aria-label="Company Date Range"
-              value={days}
-              onChange={(e) => setDays(Number(e.target.value))}
-              className="text-xs font-semibold text-slate-700 bg-transparent outline-hidden cursor-pointer"
+              value={rangeMode}
+              onChange={(e) => handleRangeChange(e.target.value as RangeMode)}
+              className="appearance-none h-[44px] pl-10 pr-9 rounded-full bg-[var(--surface)] border border-[var(--line)] shadow-[var(--card-shadow)] text-[14.5px] font-semibold text-[var(--ink)] hover:bg-[var(--hover-bg)] outline-none cursor-pointer transition-colors"
             >
-              <option value={7}>Last 7 Days</option>
-              <option value={30}>Last 30 Days</option>
-              <option value={90}>Last 90 Days</option>
-              <option value={365}>Last 12 Months</option>
+              <option value="7">Last 7 Days</option>
+              <option value="30">Last 30 Days</option>
+              <option value="90">Last 90 Days</option>
+              <option value="custom">
+                {rangeMode === "custom" ? rangeLabel : "Custom Date Range"}
+              </option>
             </select>
+            <ChevronDown
+              size={15}
+              className="pointer-events-none absolute right-3.5 text-[var(--muted)]"
+            />
           </div>
 
-          {canCreateJob && (
-            <button
-              onClick={() => navigate("/job-openings/new")}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition cursor-pointer"
-            >
-              <Plus size={15} />
-              <span>Create Job Opening</span>
-            </button>
-          )}
-
           <button
-            onClick={() => loadData(days)}
+            type="button"
+            onClick={() => void loadData(rangeMode, customFrom, customTo)}
             title="Refresh metrics"
-            className="p-2 text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-lg shadow-xs hover:bg-slate-50 transition"
+            aria-label="Refresh metrics"
+            className="w-[44px] h-[44px] rounded-full bg-[var(--surface)] border border-[var(--line)] shadow-[var(--card-shadow)] flex items-center justify-center text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--hover-bg)] transition-colors cursor-pointer"
           >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+            <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
           </button>
+
+          {canCreateJob && (
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => navigate("/job-openings/new")}
+            >
+              <Plus size={17} />
+              <span>Create Job Opening</span>
+            </Button>
+          )}
         </div>
       </div>
 
       {error && (
-        <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-medium">
+        <div
+          role="alert"
+          className="rounded-[16px] border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
+        >
           {error}
         </div>
       )}
 
       {/* ── Row 1: 6 KPI Cards ────────────────────────────────────── */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        {/* Card 1: Active Jobs */}
-        <div className="bg-white rounded-xl border border-blue-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Active Jobs</span>
-            <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600">
-              <Briefcase size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.active_jobs?.value != null ? kpis.active_jobs.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.active_jobs?.change_pct)}
-        </div>
+      <KpiRow>
+        <KpiCard
+          tone="peach"
+          icon={<Briefcase size={17} />}
+          label="Active Jobs"
+          value={
+            kpis?.active_jobs?.value != null
+              ? kpis.active_jobs.value.toLocaleString()
+              : "—"
+          }
+          caption="Currently published openings"
+          delta={formatDelta(kpis?.active_jobs?.change_pct)}
+        />
+        <KpiCard
+          tone="blue"
+          icon={<Users size={17} />}
+          label="Total Candidates"
+          value={
+            kpis?.total_candidates?.value != null
+              ? kpis.total_candidates.value.toLocaleString()
+              : "—"
+          }
+          caption="Candidates in company database"
+          delta={formatDelta(kpis?.total_candidates?.change_pct)}
+        />
+        <KpiCard
+          tone="mint"
+          icon={<Mail size={17} />}
+          label="New Applications"
+          value={
+            kpis?.new_applications?.value != null
+              ? kpis.new_applications.value.toLocaleString()
+              : "—"
+          }
+          caption="Recent applications"
+          delta={formatDelta(kpis?.new_applications?.change_pct)}
+        />
+        <KpiCard
+          tone="teal"
+          icon={<Video size={17} />}
+          label="Interviews"
+          value={
+            kpis?.interviews?.value != null
+              ? kpis.interviews.value.toLocaleString()
+              : "—"
+          }
+          caption="Scheduled interviews"
+          delta={formatDelta(kpis?.interviews?.change_pct)}
+        />
+        <KpiCard
+          tone="coral"
+          icon={<Award size={17} />}
+          label="Hires"
+          value={
+            kpis?.hires?.value != null
+              ? kpis.hires.value.toLocaleString()
+              : "—"
+          }
+          caption="Selected candidates"
+          delta={formatDelta(kpis?.hires?.change_pct)}
+        />
+        <KpiCard
+          tone="mauve"
+          icon={<Clock size={17} />}
+          label="Average Time to Hire"
+          value={
+            kpis?.avg_time_to_hire?.value_days != null
+              ? kpis.avg_time_to_hire.value_days
+              : "—"
+          }
+          unit={kpis?.avg_time_to_hire?.value_days != null ? "Days" : undefined}
+          caption="Recruitment efficiency"
+          delta={formatDelta(kpis?.avg_time_to_hire?.change_pct, true)}
+        />
+      </KpiRow>
 
-        {/* Card 2: Total Candidates */}
-        <div className="bg-white rounded-xl border border-purple-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Total Candidates</span>
-            <div className="w-8 h-8 rounded-lg bg-purple-50 flex items-center justify-center text-purple-600">
-              <Users size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.total_candidates?.value != null ? kpis.total_candidates.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.total_candidates?.change_pct)}
-        </div>
+      {/* ── Row 2: Recruitment Trend + Hiring Funnel ──────────────── */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] gap-5 items-stretch">
+        <Card>
+          <CardHeader
+            title="Recruitment Trend"
+            subtitle={`${rangeLabel} · Applications, interviews and hires`}
+          />
 
-        {/* Card 3: New Applications */}
-        <div className="bg-white rounded-xl border border-orange-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">New Applications</span>
-            <div className="w-8 h-8 rounded-lg bg-orange-50 flex items-center justify-center text-orange-600">
-              <Inbox size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.new_applications?.value != null ? kpis.new_applications.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.new_applications?.change_pct)}
-        </div>
-
-        {/* Card 4: Interviews */}
-        <div className="bg-white rounded-xl border border-blue-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Interviews</span>
-            <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600">
-              <Calendar size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.interviews?.value != null ? kpis.interviews.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.interviews?.change_pct)}
-        </div>
-
-        {/* Card 5: Hires (Selected) */}
-        <div className="bg-white rounded-xl border border-green-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Hires (Selected)</span>
-            <div className="w-8 h-8 rounded-lg bg-green-50 flex items-center justify-center text-green-600">
-              <CheckCircle size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.hires?.value != null ? kpis.hires.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.hires?.change_pct)}
-        </div>
-
-        {/* Card 6: Avg. Time to Hire */}
-        <div className="bg-white rounded-xl border border-purple-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Avg. Time to Hire</span>
-            <div className="w-8 h-8 rounded-lg bg-purple-50 flex items-center justify-center text-purple-600">
-              <Clock size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.avg_time_to_hire?.value_days != null ? `${kpis.avg_time_to_hire.value_days} Days` : "—"}
-          </div>
-          {renderChangePct(kpis?.avg_time_to_hire?.change_pct, true)}
-        </div>
-      </div>
-
-      {/* ── Row 2: Hiring Funnel + Recruitment Trend ───────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left: Hiring Funnel (4 cols) */}
-        <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center gap-2 mb-3">
-            <div className="w-5 h-5 rounded-full bg-teal-50 text-teal-600 flex items-center justify-center text-xs font-bold">
-              ▼
-            </div>
-            <h2 className="text-sm font-bold text-slate-900">
-              Hiring Funnel <span className="text-xs font-normal text-slate-500">(Last {days} Days)</span>
-            </h2>
+          <div className="mb-4">
+            <PillTabs<RangeMode>
+              ariaLabel="Recruitment trend date range"
+              value={rangeMode}
+              onChange={handleRangeChange}
+              options={[
+                { value: "7", label: "Last 7 Days" },
+                { value: "30", label: "Last 30 Days" },
+                { value: "90", label: "Last 90 Days" },
+                {
+                  value: "custom",
+                  label: "Custom Date Range",
+                  icon: <Calendar size={15} />,
+                },
+              ]}
+            />
           </div>
 
-          {!data?.funnel || data.funnel.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-400">
+          <div className="flex-1 min-h-[250px]">
+            {!data?.recruitment_trend || data.recruitment_trend.length === 0 ? (
+              <div className="h-[250px] flex items-center justify-center text-sm text-[var(--muted)] text-center">
+                No recruitment trend data recorded for this period yet.
+              </div>
+            ) : (
+              <div className="h-[260px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={data.recruitment_trend}
+                    margin={{ top: 10, right: 14, left: -14, bottom: 4 }}
+                  >
+                    <CartesianGrid
+                      strokeDasharray="0"
+                      vertical={false}
+                      stroke="var(--line)"
+                    />
+                    <XAxis
+                      dataKey="date"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 12, fill: "var(--muted)" }}
+                      dy={6}
+                    />
+                    <YAxis
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 12, fill: "var(--muted)" }}
+                      allowDecimals={false}
+                    />
+                    <Tooltip
+                      content={<TrendTooltip />}
+                      cursor={{ stroke: "#68717D", strokeDasharray: "3 4" }}
+                    />
+                    {TREND_SERIES.map((s) =>
+                      hiddenSeries[s.key] ? null : (
+                        <Line
+                          key={s.key}
+                          type="monotone"
+                          dataKey={s.key}
+                          name={s.label}
+                          stroke={s.color}
+                          strokeWidth={2.4}
+                          dot={{
+                            r: 4,
+                            fill: s.color,
+                            stroke: "#ffffff",
+                            strokeWidth: 2,
+                          }}
+                          activeDot={{
+                            r: 6.5,
+                            fill: s.color,
+                            stroke: "#ffffff",
+                            strokeWidth: 2.5,
+                          }}
+                        />
+                      )
+                    )}
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
+          <CardFooter>
+            <div className="flex flex-wrap items-center gap-3">
+              {TREND_SERIES.map((s) => {
+                const isOff = !!hiddenSeries[s.key];
+                return (
+                  <button
+                    key={s.key}
+                    type="button"
+                    aria-pressed={!isOff}
+                    onClick={() => toggleSeries(s.key)}
+                    className={`inline-flex items-center gap-2 rounded-[8px] px-1.5 py-0.5 text-[14.5px] transition-opacity cursor-pointer ${
+                      isOff ? "opacity-40 line-through" : "text-[var(--muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: s.color }}
+                    />
+                    <span>{s.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-[13.5px] text-[var(--muted)]">
+              Hover the chart for daily details
+            </span>
+          </CardFooter>
+        </Card>
+
+        {/* Hiring Funnel */}
+        <Card>
+          <CardHeader
+            title="Hiring Funnel"
+            subtitle="Candidate progression across all open pipelines"
+          />
+
+          {funnel.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center py-12 text-sm text-[var(--muted)]">
               No funnel data recorded yet.
             </div>
           ) : (
-            <div className="space-y-3 py-2">
-              {data.funnel.map((step, idx) => {
-                const bgColors = [
-                  "bg-blue-600",
-                  "bg-teal-500",
-                  "bg-emerald-500",
-                  "bg-amber-500",
-                  "bg-orange-500",
-                ];
-                const bg = bgColors[idx % bgColors.length];
+            <div className="flex-1 flex flex-col justify-center gap-3">
+              <div className="grid grid-cols-[minmax(68px,96px)_minmax(0,1fr)_84px] gap-x-3.5 items-center text-[13.5px] font-semibold text-[var(--muted)]">
+                <span className="col-span-2">Stage</span>
+                <span className="text-right">Conversion</span>
+              </div>
+
+              {funnel.map((step, idx) => {
+                const color = FUNNEL_COLORS[idx % FUNNEL_COLORS.length];
+                const barWidth =
+                  FUNNEL_WIDTHS[idx] ?? Math.max(20, 100 - idx * 16);
+                const prevCount = idx > 0 ? funnel[idx - 1].count : 0;
+                const convPct =
+                  idx === 0
+                    ? step.count > 0
+                      ? 100
+                      : 0
+                    : step.conversion_rate != null
+                      ? step.conversion_rate
+                      : prevCount > 0
+                        ? (step.count / prevCount) * 100
+                        : 0;
+
                 return (
-                  <div key={step.stage} className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                      <span>{step.stage}</span>
-                      <span className="text-slate-900 font-bold">
-                        {step.count.toLocaleString()} ({step.percentage}%)
+                  <div
+                    key={step.stage}
+                    className="group grid grid-cols-[minmax(68px,96px)_minmax(0,1fr)_84px] gap-x-3.5 items-center"
+                  >
+                    <div className="h-[48px] flex items-center justify-center">
+                      <div
+                        className="h-[48px] rounded-[7px] transition-all duration-200 group-hover:brightness-110 group-hover:translate-x-0.5"
+                        style={{ width: `${barWidth}%`, backgroundColor: color }}
+                      />
+                    </div>
+                    <div className="min-w-0 flex flex-col justify-center leading-tight">
+                      <span className="text-[14.5px] font-medium text-[var(--ink)] truncate">
+                        {step.stage}
+                      </span>
+                      <span className="text-[18px] font-medium text-[var(--ink)] tabular-nums mt-0.5">
+                        {step.count.toLocaleString()}
                       </span>
                     </div>
-                    <div className="w-full bg-slate-100 rounded-full h-3.5 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${bg} transition-all duration-500`}
-                        style={{ width: `${step.percentage > 0 ? Math.max(6, step.percentage) : 0}%` }}
-                      />
+                    <div className="text-right leading-tight tabular-nums">
+                      <span className="block text-[15.5px] font-medium text-[var(--ink)]">
+                        {idx === 0 ? `${Math.round(convPct)}%` : `${convPct.toFixed(1)}%`}
+                      </span>
+                      <span className="block text-[12.5px] text-[var(--muted)] mt-0.5">
+                        {idx === 0 ? "of total" : "of previous"}
+                      </span>
                     </div>
                   </div>
                 );
@@ -325,216 +707,266 @@ export default function CompanyDashboard() {
             </div>
           )}
 
-          <div className="text-[11px] text-slate-400 text-center pt-2 border-t border-slate-100">
-            Conversion stages for all open job requirements
-          </div>
-        </div>
-
-        {/* Right: Recruitment Trend (8 cols) */}
-        <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-bold text-slate-900">Recruitment Trend</h2>
-            <div className="flex items-center gap-4 text-xs font-semibold">
-              <span className="flex items-center gap-1.5 text-slate-600">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                Applications
+          {funnel.length > 0 && (
+            <CardFooter>
+              <span>Overall conversion</span>
+              <span className="font-semibold text-[var(--ink)]">
+                {overallConversionPct}% applied → selected
               </span>
-              <span className="flex items-center gap-1.5 text-slate-600">
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
-                Interviews
-              </span>
-              <span className="flex items-center gap-1.5 text-slate-600">
-                <span className="w-2.5 h-2.5 rounded-full bg-purple-600" />
-                Hires
-              </span>
-            </div>
-          </div>
-
-          {!data?.recruitment_trend || data.recruitment_trend.length === 0 ? (
-            <div className="h-64 flex items-center justify-center text-xs text-slate-400 text-center">
-              No recruitment trend data recorded for this period yet.
-            </div>
-          ) : (
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={data.recruitment_trend} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                  <XAxis dataKey="date" tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                  <YAxis tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                  <Tooltip
-                    contentStyle={{ backgroundColor: "#ffffff", borderRadius: "8px", border: "1px solid #e2e8f0", fontSize: "12px" }}
-                  />
-                  <Line type="monotone" dataKey="applications" stroke="#10b981" strokeWidth={2.5} dot={{ r: 3 }} name="Applications" />
-                  <Line type="monotone" dataKey="interviews" stroke="#3b82f6" strokeWidth={2.5} dot={{ r: 3 }} name="Interviews" />
-                  <Line type="monotone" dataKey="hires" stroke="#8b5cf6" strokeWidth={2.5} dot={{ r: 3 }} name="Hires" />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
+            </CardFooter>
           )}
-        </div>
+        </Card>
       </div>
 
-      {/* ── Candidate Mix Card (Status, Seniority, Domain) ─────────── */}
-      <CandidateMixCard
-        statusData={statusMix}
-        seniorityDistribution={seniorityMix}
-        domainDistribution={domainMix}
-        loading={mixLoading}
-      />
-
       {/* ── Row 3: Recent Job Openings + Upcoming Interviews + Recent Candidates ── */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {/* Col 1: Recent Job Openings */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <Briefcase size={16} className="text-teal-600" />
-                <h2 className="text-sm font-bold text-slate-900">Recent Job Openings</h2>
-              </div>
-              <button
-                onClick={() => navigate("/job-openings")}
-                className="text-xs font-semibold text-teal-600 hover:text-teal-800 cursor-pointer"
-              >
-                View All Jobs →
-              </button>
-            </div>
-
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+        {/* Recent Job Openings */}
+        <Card>
+          <CardHeader
+            title="Recent Job Openings"
+            subtitle="Latest published positions"
+          />
+          <div className="flex-1 flex flex-col">
             {!data?.recent_jobs || data.recent_jobs.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-400">
+              <div className="flex-1 flex items-center justify-center py-10 text-sm text-[var(--muted)]">
                 No active job openings yet.
               </div>
             ) : (
-              <table className="w-full text-xs text-left">
-                <thead>
-                  <tr className="border-b border-slate-100 text-slate-500 font-semibold">
-                    <th className="pb-2.5">Job Title</th>
-                    <th className="pb-2.5 text-center">Applicants</th>
-                    <th className="pb-2.5 text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-medium">
-                  {data.recent_jobs.map((j) => (
-                    <tr key={j.id} className="hover:bg-slate-50/70 transition">
-                      <td className="py-2.5 font-bold text-slate-900 pr-2">{j.title}</td>
-                      <td className="py-2.5 text-center font-semibold text-slate-700">{j.applicants}</td>
-                      <td className="py-2.5 text-right">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          ● {j.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-
-        {/* Col 2: Upcoming Interviews */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <Calendar size={16} className="text-teal-600" />
-                <h2 className="text-sm font-bold text-slate-900">Upcoming Interviews</h2>
-              </div>
-              <button
-                onClick={() => navigate("/interviews")}
-                className="text-xs font-semibold text-teal-600 hover:text-teal-800 cursor-pointer"
-              >
-                View Calendar →
-              </button>
-            </div>
-
-            {!data?.upcoming_interviews || data.upcoming_interviews.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-400">
-                No upcoming interviews scheduled.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {data.upcoming_interviews.map((inv) => (
-                  <div key={inv.id} className="flex items-center justify-between p-2.5 rounded-lg border border-slate-100 hover:border-slate-200 transition bg-slate-50/50">
-                    <div className="flex items-center gap-3">
-                      <div className="bg-blue-50 border border-blue-200 text-blue-700 font-bold text-[11px] rounded-lg px-2 py-1 text-center leading-tight">
-                        {inv.date_badge}
-                      </div>
-                      <div>
-                        <h3 className="text-xs font-bold text-slate-900">{inv.job_title}</h3>
-                        <p className="text-[11px] text-slate-500">{inv.time_window}</p>
-                      </div>
-                    </div>
-                    <span className="text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md shadow-2xs">
-                      {inv.panel_label}
+              <div className="divide-y divide-[var(--line)]">
+                {data.recent_jobs.slice(0, 5).map((j) => (
+                  <button
+                    key={j.id}
+                    type="button"
+                    onClick={() => navigate(`/job-openings?jobId=${encodeURIComponent(j.id)}`)}
+                    className="w-full grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 py-3 px-2 -mx-2 rounded-[12px] text-left hover:bg-[var(--hover-bg)]/70 transition-colors cursor-pointer"
+                  >
+                    <span className="font-semibold text-[15px] leading-snug text-[var(--ink)] truncate">
+                      {j.title}
                     </span>
-                  </div>
+                    <span className="text-right font-semibold text-[14.5px] text-[var(--ink)] tabular-nums">
+                      {j.applicants.toLocaleString()}
+                      <span className="block text-[12.5px] font-normal text-[var(--muted)]">
+                        applicants
+                      </span>
+                    </span>
+                    <StatusPill label={j.status} />
+                  </button>
                 ))}
               </div>
             )}
           </div>
-        </div>
+          <CardFooter>
+            <span />
+            <Button variant="link" onClick={() => navigate("/job-openings")}>
+              <span>View All Jobs</span>
+              <ArrowRight size={15} />
+            </Button>
+          </CardFooter>
+        </Card>
 
-        {/* Col 3: Recent Candidates */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <Users size={16} className="text-teal-600" />
-                <h2 className="text-sm font-bold text-slate-900">Recent Candidates</h2>
-              </div>
-              <button
-                onClick={() => navigate("/database")}
-                className="text-xs font-semibold text-teal-600 hover:text-teal-800 cursor-pointer"
-              >
-                View All Candidates →
-              </button>
-            </div>
-
-            {(!data?.recent_candidates || data.recent_candidates.length === 0) ? (
-              <div className="py-8 text-center text-xs text-slate-400">
-                No candidate applications recorded yet.
+        {/* Upcoming Interviews */}
+        <Card>
+          <CardHeader
+            title="Upcoming Interviews"
+            subtitle="Next scheduled interviews"
+          />
+          <div className="flex-1 flex flex-col">
+            {!data?.upcoming_interviews || data.upcoming_interviews.length === 0 ? (
+              <div className="flex-1 flex items-center justify-center py-10 text-sm text-[var(--muted)]">
+                No upcoming interviews scheduled.
               </div>
             ) : (
-              <div className="space-y-3">
-                {data.recent_candidates.map((c) => {
-                  const stageColors: Record<string, string> = {
-                    Shortlisted: "bg-emerald-50 text-emerald-700 border-emerald-200",
-                    Interview: "bg-blue-50 text-blue-700 border-blue-200",
-                    Screening: "bg-purple-50 text-purple-700 border-purple-200",
-                    Selected: "bg-teal-50 text-teal-700 border-teal-200",
-                    Applied: "bg-slate-50 text-slate-700 border-slate-200",
-                  };
-                  const pillClass = stageColors[c.stage] || "bg-slate-50 text-slate-700 border-slate-200";
-
-                  return (
-                    <div key={c.id} className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 transition">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center">
-                          {c.name.charAt(0)}
+              <div className="divide-y divide-[var(--line)]">
+                {data.upcoming_interviews.slice(0, 4).map((inv) => (
+                  <button
+                    key={inv.id}
+                    type="button"
+                    onClick={() => navigate("/interviews")}
+                    className="w-full text-left py-3 px-2 -mx-2 rounded-[12px] hover:bg-[var(--hover-bg)]/70 transition-colors cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[15px] text-[var(--ink)] leading-snug truncate">
+                          {inv.candidate_name || inv.job_title}
                         </div>
-                        <div>
-                          <h3 className="text-xs font-bold text-slate-900">{c.name}</h3>
-                          <p className="text-[11px] text-slate-500">{c.role_experience}</p>
-                        </div>
+                        {inv.candidate_name && (
+                          <div className="text-[13.5px] text-[var(--muted)] truncate">
+                            {inv.job_title}
+                          </div>
+                        )}
                       </div>
-
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex items-center gap-1 text-[11px] font-bold text-amber-600">
-                          <Star size={12} className="fill-amber-400 text-amber-400" />
-                          <span>{c.rating}</span>
+                      <div className="text-right shrink-0 leading-snug">
+                        <div className="font-semibold text-[14.5px] text-[var(--ink)]">
+                          {inv.date_badge}
                         </div>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${pillClass}`}>
-                          {c.stage}
-                        </span>
+                        <div className="text-[13px] text-[var(--muted)]">
+                          {inv.time_window}
+                        </div>
                       </div>
                     </div>
-                  );
-                })}
+                    {inv.panel_label && (
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <StatusPill label={inv.panel_label} tone="info" />
+                      </div>
+                    )}
+                  </button>
+                ))}
               </div>
             )}
           </div>
-        </div>
+          <CardFooter>
+            <span />
+            <Button variant="link" onClick={() => navigate("/interviews")}>
+              <span>View Calendar</span>
+              <ArrowRight size={15} />
+            </Button>
+          </CardFooter>
+        </Card>
+
+        {/* Recent Candidates */}
+        <Card>
+          <CardHeader
+            title="Recent Candidates"
+            subtitle="Latest candidate activity"
+          />
+          <div className="flex-1 flex flex-col">
+            {!data?.recent_candidates || data.recent_candidates.length === 0 ? (
+              <div className="flex-1 flex items-center justify-center py-10 text-sm text-[var(--muted)]">
+                No candidate applications recorded yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--line)]">
+                {data.recent_candidates.slice(0, 5).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => navigate(`/candidates/${encodeURIComponent(c.id)}`)}
+                    className="w-full grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 py-3 px-2 -mx-2 rounded-[12px] text-left hover:bg-[var(--hover-bg)]/70 transition-colors cursor-pointer"
+                  >
+                    <Avatar name={c.name} src={c.photo_url} size="md" shape="circle" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[15px] text-[var(--ink)] leading-snug truncate">
+                        {c.name}
+                      </div>
+                      <div className="text-[13.5px] text-[var(--muted)] truncate">
+                        {c.role_experience}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                      {c.rating != null && c.rating > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[13.5px] font-semibold text-[#94642A] tabular-nums">
+                          <Star size={12} className="fill-[#B9803F] text-[#B9803F]" />
+                          {Number(c.rating).toFixed(1)}
+                        </span>
+                      )}
+                      <StatusPill label={c.stage} />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <CardFooter>
+            <span />
+            <Button variant="link" onClick={() => navigate("/database")}>
+              <span>View All Candidates</span>
+              <ArrowRight size={15} />
+            </Button>
+          </CardFooter>
+        </Card>
       </div>
+
+      {/* ── Row 4: More insights (preserved existing distribution widgets) ── */}
+      <div className="pt-2 space-y-3">
+        <h2 className="text-[16px] font-semibold text-[var(--muted)]">More insights</h2>
+        <CandidateMixCard
+          statusData={statusMix}
+          seniorityDistribution={seniorityMix}
+          domainDistribution={domainMix}
+          loading={mixLoading}
+        />
+      </div>
+
+      {/* ── Custom Date Range Modal ───────────────────────────────── */}
+      {customModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4"
+          onClick={() => setCustomModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="custom-range-title"
+            className="w-full max-w-[520px] rounded-[22px] border border-[var(--line)] bg-[var(--surface)] shadow-[0_30px_70px_-20px_rgba(0,0,0,0.4)] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--line)] px-6 py-4">
+              <h3
+                id="custom-range-title"
+                className="text-[20px] font-semibold text-[var(--ink)]"
+              >
+                Custom Date Range
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCustomModalOpen(false)}
+                aria-label="Close dialog"
+                className="w-9 h-9 rounded-[10px] grid place-items-center text-[var(--muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="flex flex-col gap-1.5 text-[14.5px] font-semibold text-[var(--ink)]">
+                  <span>From</span>
+                  <input
+                    type="date"
+                    value={draftFrom}
+                    max={toIsoDate(new Date())}
+                    onChange={(e) => {
+                      setDraftFrom(e.target.value);
+                      setCustomError(null);
+                    }}
+                    className="h-[46px] rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-3.5 text-[15px] font-normal text-[var(--ink)] outline-none focus:border-[var(--bl)]"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-[14.5px] font-semibold text-[var(--ink)]">
+                  <span>To</span>
+                  <input
+                    type="date"
+                    value={draftTo}
+                    max={toIsoDate(new Date())}
+                    onChange={(e) => {
+                      setDraftTo(e.target.value);
+                      setCustomError(null);
+                    }}
+                    className="h-[46px] rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-3.5 text-[15px] font-normal text-[var(--ink)] outline-none focus:border-[var(--bl)]"
+                  />
+                </label>
+              </div>
+              {customError && (
+                <p className="text-[13.5px] font-medium text-[#8A4B5E] dark:text-rose-400">
+                  {customError}
+                </p>
+              )}
+              <p className="text-[13.5px] text-[var(--muted)]">
+                Choose a range of up to 365 days. Updates KPIs and the Recruitment Trend.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-[var(--line)] px-6 py-4">
+              <Button variant="secondary" onClick={() => setCustomModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button variant="primary" onClick={applyCustomRange}>
+                Apply Range
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,587 +1,1028 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Building2,
-  Building,
-  Briefcase,
-  Users,
-  Calendar,
-  CheckCircle,
-  Plus,
-  UserPlus,
-  Settings,
+  Award,
   BarChart3,
-  CreditCard,
+  Briefcase,
+  Building,
+  Building2,
+  Calendar,
+  ChevronDown,
   ChevronRight,
-  TrendingUp,
-  TrendingDown,
-  Clock,
+  CreditCard,
+  Download,
+  ExternalLink,
   Loader2,
+  Plus,
   RefreshCw,
+  Settings,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import {
-  LineChart,
-  Line,
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
 } from "recharts";
 import {
+  downloadRecruitmentReportsCsv,
   fetchPlatformDashboard,
+  type FunnelStageItem,
   type PlatformDashboardData,
 } from "../utils/analyticsApi";
+import { fetchAllCompanies, type Company } from "../utils/jobsApi";
+import { useFeedback } from "../components/ui/Feedback";
+import {
+  Avatar,
+  Button,
+  Card,
+  CardFooter,
+  CardHeader,
+  KpiCard,
+  KpiRow,
+  PillTabs,
+  StatusPill,
+} from "../components/ui";
 
-function renderChangePct(pct: number | null | undefined, extraLabel?: string) {
+type RangeValue = "7" | "30" | "90" | "365";
+type CompanyMetric = "candidates" | "interviews";
+
+interface SeriesConfig {
+  key: "applications" | "interviews" | "hires";
+  label: string;
+  color: string;
+}
+
+const ACTIVITY_SERIES: SeriesConfig[] = [
+  { key: "applications", label: "Applications", color: "#507DA5" },
+  { key: "interviews", label: "Interviews", color: "#638B79" },
+  { key: "hires", label: "Hires", color: "#C18A62" },
+];
+
+const PIPELINE_COLORS = ["#91ADC8", "#91B4A3", "#B8A0B9", "#CFA98B", "#8795A8"];
+const ACTIVITY_DOT_COLORS = ["#507DA5", "#A57D94", "#638B79", "#C18A62", "#3F4A5C"];
+
+function formatDeltaLabel(pct: number | null | undefined) {
   if (pct === null || pct === undefined || Number.isNaN(pct)) return null;
-  const colorClass = pct === 0 ? "text-slate-500" : pct > 0 ? "text-emerald-600" : "text-rose-600";
-  const prefix = pct > 0 ? "+" : "";
+  const sign = pct > 0 ? "+" : "";
+  const color =
+    pct === 0
+      ? "text-[var(--muted)]"
+      : pct > 0
+        ? "text-[#2F5A47] dark:text-emerald-400"
+        : "text-[#8A4B5E] dark:text-rose-400";
   return (
-    <div className={`flex items-center gap-1 text-[11px] font-semibold mt-2 ${colorClass}`}>
-      {pct < 0 ? <TrendingDown size={12} /> : <TrendingUp size={12} />}
-      <span>
-        {prefix}
-        {pct}%{extraLabel ? ` ${extraLabel}` : ""}
-      </span>
+    <span>
+      <strong className={`font-semibold tabular-nums ${color}`}>
+        {sign}
+        {pct}%
+      </strong>{" "}
+      vs prior
+    </span>
+  );
+}
+
+function ActivityTooltip({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: Array<{ name?: string; value?: number; color?: string }>;
+  label?: string;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  return (
+    <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-[13.5px] leading-snug shadow-[var(--card-shadow)] min-w-[176px]">
+      <div className="font-semibold text-[var(--ink)] mb-1.5">{label}</div>
+      <div className="space-y-1">
+        {payload.map((entry) => (
+          <div key={entry.name} className="flex items-center justify-between gap-4">
+            <span className="inline-flex items-center gap-2 text-[var(--muted)]">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: entry.color }}
+              />
+              {entry.name}
+            </span>
+            <span className="font-semibold text-[var(--ink)] tabular-nums">
+              {Number(entry.value ?? 0).toLocaleString()}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
+function ConcentricPipeline({
+  stages,
+  rangeLabel,
+}: {
+  stages: FunnelStageItem[];
+  rangeLabel: string;
+}) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  const size = 176;
+  const strokeWidth = 9;
+  const gap = 6;
+  const step = strokeWidth + gap;
+  const center = size / 2;
+
+  const topCount = stages[0]?.count ?? 0;
+  const bottomCount = stages[stages.length - 1]?.count ?? 0;
+  const overallPct = topCount > 0 ? ((bottomCount / topCount) * 100).toFixed(1) : "0.0";
+
+  const items = useMemo(
+    () =>
+      stages.map((s, idx) => {
+        const shareOfTotal =
+          idx === 0
+            ? topCount > 0
+              ? 100
+              : 0
+            : topCount > 0
+              ? Math.max(0, (s.count / topCount) * 100)
+              : 0;
+        const prevCount = idx > 0 ? stages[idx - 1].count : 0;
+        const fromPrev =
+          idx === 0
+            ? null
+            : s.conversion_rate != null
+              ? s.conversion_rate
+              : prevCount > 0
+                ? Math.max(0, (s.count / prevCount) * 100)
+                : null;
+        return {
+          stage: s.stage,
+          count: s.count,
+          shareOfTotal,
+          fromPrev,
+          color: PIPELINE_COLORS[idx % PIPELINE_COLORS.length],
+        };
+      }),
+    [stages, topCount]
+  );
+
+  const hoveredItem = hoveredIdx !== null ? items[hoveredIdx] : null;
+
+  return (
+    <Card>
+      <CardHeader
+        title="Recruitment Pipeline"
+        subtitle={`${rangeLabel} · Candidate progression`}
+      />
+
+      {items.length === 0 ? (
+        <div className="flex-1 flex items-center justify-center py-12 text-sm text-[var(--muted)]">
+          No funnel data recorded yet.
+        </div>
+      ) : (
+        <div className="flex-1 relative grid grid-cols-1 sm:grid-cols-[44fr_56fr] items-center gap-4 py-1">
+          <div className="relative flex justify-center">
+            <svg
+              viewBox={`0 0 ${size} ${size}`}
+              className="w-full max-w-[176px] h-auto overflow-visible"
+              role="img"
+              aria-label={`Recruitment pipeline concentric rings: ${items
+                .map((i) => `${i.stage} ${i.count}`)
+                .join(", ")}`}
+            >
+              {items.map((item, idx) => {
+                const r = size / 2 - strokeWidth / 2 - idx * step;
+                if (r <= 4) return null;
+                const circumference = 2 * Math.PI * r;
+                const progress = Math.min(1, item.shareOfTotal / 100);
+                const dimmed = hoveredIdx !== null && hoveredIdx !== idx;
+                return (
+                  <g
+                    key={item.stage}
+                    className="transition-opacity duration-150 cursor-pointer"
+                    style={{ opacity: dimmed ? 0.35 : 1 }}
+                    onMouseEnter={() => setHoveredIdx(idx)}
+                    onMouseLeave={() => setHoveredIdx(null)}
+                  >
+                    <circle
+                      cx={center}
+                      cy={center}
+                      r={r}
+                      fill="none"
+                      stroke="var(--hover-bg)"
+                      strokeWidth={strokeWidth}
+                    />
+                    {progress > 0 && (
+                      <circle
+                        cx={center}
+                        cy={center}
+                        r={r}
+                        fill="none"
+                        stroke={item.color}
+                        strokeWidth={strokeWidth}
+                        strokeLinecap="round"
+                        strokeDasharray={circumference.toFixed(2)}
+                        strokeDashoffset={(circumference * (1 - progress)).toFixed(2)}
+                        transform={`rotate(-90 ${center} ${center})`}
+                      />
+                    )}
+                    <circle
+                      cx={center}
+                      cy={center}
+                      r={r}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={step}
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+
+            {hoveredItem && (
+              <div className="pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 z-10 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-[12.5px] shadow-[var(--card-shadow)] whitespace-nowrap min-w-[176px]">
+                <div className="font-semibold text-[var(--ink)] mb-1">
+                  {hoveredItem.stage}
+                </div>
+                <div className="flex justify-between gap-4 text-[var(--muted)]">
+                  <span>Candidates</span>
+                  <strong className="text-[var(--ink)] tabular-nums">
+                    {hoveredItem.count.toLocaleString()}
+                  </strong>
+                </div>
+                <div className="flex justify-between gap-4 text-[var(--muted)]">
+                  <span>Of all applicants</span>
+                  <strong className="text-[var(--ink)] tabular-nums">
+                    {hoveredItem.shareOfTotal.toFixed(1)}%
+                  </strong>
+                </div>
+                <div className="flex justify-between gap-4 text-[var(--muted)]">
+                  <span>From previous stage</span>
+                  <strong className="text-[var(--ink)] tabular-nums">
+                    {hoveredItem.fromPrev === null
+                      ? "—"
+                      : `${hoveredItem.fromPrev.toFixed(1)}%`}
+                  </strong>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-0.5 min-w-0">
+            {items.map((item, idx) => {
+              const isActive = hoveredIdx === idx;
+              const dimmed = hoveredIdx !== null && !isActive;
+              return (
+                <div
+                  key={item.stage}
+                  onMouseEnter={() => setHoveredIdx(idx)}
+                  onMouseLeave={() => setHoveredIdx(null)}
+                  className={`grid grid-cols-[8px_minmax(0,1fr)_auto_54px] items-center gap-x-2 px-2 py-2 rounded-[10px] transition-all cursor-default ${
+                    isActive ? "bg-[var(--hover-bg)]" : ""
+                  }`}
+                  style={{ opacity: dimmed ? 0.55 : 1 }}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: item.color }}
+                  />
+                  <span className="text-[14px] font-medium text-[var(--ink-2)] truncate">
+                    {item.stage}
+                  </span>
+                  <span className="text-[15.5px] font-semibold text-[var(--ink)] tabular-nums text-right">
+                    {item.count.toLocaleString()}
+                  </span>
+                  {item.fromPrev === null ? (
+                    <span className="text-[12.5px] text-[var(--muted)] text-right pr-2">
+                      —
+                    </span>
+                  ) : (
+                    <span className="justify-self-end text-[12px] font-medium px-2 py-0.5 rounded-full bg-[var(--hover-bg)] text-[var(--muted)] tabular-nums">
+                      {item.fromPrev.toFixed(1)}%
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <CardFooter>
+          <span>Overall conversion</span>
+          <span className="font-semibold text-[var(--ink)]">
+            {overallPct}% applied → selected
+          </span>
+        </CardFooter>
+      )}
+    </Card>
+  );
+}
+
+interface QuickActionRow {
+  label: string;
+  to: string;
+  bg: string;
+  fg: string;
+  icon: ReactNode;
+}
+
+const QUICK_ACTIONS: QuickActionRow[] = [
+  {
+    label: "Create Company",
+    to: "/companies/new",
+    bg: "var(--kpi-blue-bg)",
+    fg: "var(--kpi-blue-fg)",
+    icon: <Building2 size={20} />,
+  },
+  {
+    label: "Create Admin",
+    to: "/settings?tab=roles",
+    bg: "var(--kpi-green-bg)",
+    fg: "var(--kpi-green-fg)",
+    icon: <UserPlus size={20} />,
+  },
+  {
+    label: "Platform Settings",
+    to: "/settings?tab=branding",
+    bg: "var(--kpi-mauve-bg)",
+    fg: "var(--kpi-mauve-fg)",
+    icon: <Settings size={20} />,
+  },
+  {
+    label: "View Reports",
+    to: "/analytics",
+    bg: "var(--kpi-peach-bg)",
+    fg: "var(--kpi-peach-fg)",
+    icon: <BarChart3 size={20} />,
+  },
+  {
+    label: "Manage Plans & Billing",
+    to: "/platform/plans",
+    bg: "var(--kpi-teal-bg)",
+    fg: "var(--kpi-teal-fg)",
+    icon: <CreditCard size={20} />,
+  },
+];
+
+// "CANDIDATE_UPDATED" -> "Candidate updated", also inside sentences like "Rahul performed CANDIDATE_UPDATED".
+function humanizeAction(text: string): string {
+  return text.replace(/\b[A-Z]+(?:_[A-Z]+)+\b/g, (code, offset: number) => {
+    const words = code.toLowerCase().replace(/_/g, " ");
+    return offset === 0 ? words.charAt(0).toUpperCase() + words.slice(1) : words;
+  });
+}
+
+// "2026-08-02" -> "02 Aug 2026"
+function formatDay(value?: string | null): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime())
+    ? value
+    : d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
 export default function SuperAdminDashboard() {
   const navigate = useNavigate();
-  const [days, setDays] = useState<number>(30);
+  const { toast } = useFeedback();
+  const [days, setDays] = useState<RangeValue>("30");
   const [loading, setLoading] = useState<boolean>(true);
+  const [exporting, setExporting] = useState<boolean>(false);
   const [data, setData] = useState<PlatformDashboardData | null>(null);
+  const [companies, setCompanies] = useState<Company[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [activeTrendTab, setActiveTrendTab] = useState<"all" | "applications" | "interviews" | "hires">("all");
+  const [hiddenSeries, setHiddenSeries] = useState<Record<string, boolean>>({});
+  const [companyMetric, setCompanyMetric] = useState<CompanyMetric>("candidates");
 
-  const loadData = async (rangeDays: number) => {
+  const loadData = useCallback(async (rangeVal: RangeValue) => {
     setLoading(true);
     setError(null);
+    const numDays = Number(rangeVal);
+
+    const [dashRes, companiesRes] = await Promise.allSettled([
+      fetchPlatformDashboard(numDays),
+      fetchAllCompanies(),
+    ]);
+
+    if (dashRes.status === "fulfilled") {
+      setData(dashRes.value);
+    } else {
+      setError(
+        (dashRes.reason as Error)?.message || "Failed to load platform dashboard"
+      );
+    }
+
+    if (companiesRes.status === "fulfilled" && Array.isArray(companiesRes.value)) {
+      setCompanies(companiesRes.value);
+    }
+
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadData(days);
+  }, [loadData, days]);
+
+  const handleExport = async () => {
+    setExporting(true);
     try {
-      const res = await fetchPlatformDashboard(rangeDays);
-      setData(res);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load platform dashboard");
+      await downloadRecruitmentReportsCsv({ days: Number(days) });
+      toast("Platform recruitment report downloaded.", "success");
+    } catch (err: unknown) {
+      toast(
+        err instanceof Error ? err.message : "Could not export report.",
+        "error"
+      );
     } finally {
-      setLoading(false);
+      setExporting(false);
     }
   };
 
-  useEffect(() => {
-    loadData(days);
+  const toggleSeries = (key: string) => {
+    const visibleCount = ACTIVITY_SERIES.filter((s) => !hiddenSeries[s.key]).length;
+    if (!hiddenSeries[key] && visibleCount <= 1) return;
+    setHiddenSeries((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const rangeLabel = useMemo(() => {
+    if (days === "7") return "Last 7 days";
+    if (days === "90") return "Last 90 days";
+    if (days === "365") return "Last 12 months";
+    return "Last 30 days";
   }, [days]);
+
+  const companyById = useMemo(() => {
+    const map = new Map<string, Company>();
+    companies.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [companies]);
+
+  const topTenants = useMemo(() => {
+    const activeTenants = companies.filter((c) => c.is_active && !c.is_archived);
+    const getVal = (c: Company) =>
+      companyMetric === "candidates" ? c.resumes_count ?? 0 : c.interviews_count ?? 0;
+
+    return [...activeTenants]
+      .sort((a, b) => getVal(b) - getVal(a))
+      .slice(0, 7)
+      .map((c) => ({ id: c.id, name: c.name, value: getVal(c) }));
+  }, [companies, companyMetric]);
+
+  const hasTenantVolume = topTenants.some((t) => t.value > 0);
+  const maxTenantVal = topTenants[0]?.value || 1;
 
   if (loading && !data) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[480px] gap-3">
-        <Loader2 className="animate-spin text-emerald-600" size={32} />
-        <p className="text-sm text-slate-500 font-medium">Loading platform dashboard...</p>
+      <div className="flex flex-col items-center justify-center min-h-[420px] gap-3">
+        <Loader2 className="animate-spin text-[var(--bl)]" size={32} />
+        <p className="text-sm text-[var(--muted)] font-medium">
+          Loading platform dashboard...
+        </p>
       </div>
     );
   }
 
   const kpis = data?.kpis;
+  const totalCompaniesVal = kpis?.total_companies?.value ?? 0;
+  const activeCompaniesVal = kpis?.active_companies?.value ?? 0;
+  const activePct =
+    totalCompaniesVal > 0
+      ? `${((activeCompaniesVal / totalCompaniesVal) * 100).toFixed(1)}% of tenants`
+      : undefined;
 
   return (
-    <div className="max-w-[1440px] mx-auto space-y-6 pb-12 font-sans text-slate-900">
-      {/* ── Top Header ───────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Super Admin Dashboard
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Platform overview and recruitment activity across all companies
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-xs">
-            <Calendar size={15} className="text-slate-500" />
-            <select
-              aria-label="Platform Date Range"
-              value={days}
-              onChange={(e) => setDays(Number(e.target.value))}
-              className="text-xs font-semibold text-slate-700 bg-transparent outline-hidden cursor-pointer"
-            >
-              <option value={7}>Last 7 Days</option>
-              <option value={30}>Last 30 Days</option>
-              <option value={90}>Last 90 Days</option>
-              <option value={365}>Last 12 Months</option>
-            </select>
-          </div>
-
-          <button
-            onClick={() => loadData(days)}
-            title="Refresh metrics"
-            className="p-2 text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-lg shadow-xs hover:bg-slate-50 transition"
+    <div className="space-y-5 pb-6">
+      {/* ── Header Action Row ─────────────────────────────────────── */}
+      <div className="flex flex-wrap items-center justify-end gap-2.5">
+        <div className="relative inline-flex items-center">
+          <Calendar
+            size={16}
+            className="pointer-events-none absolute left-4 text-[var(--muted)]"
+          />
+          <select
+            aria-label="Platform Date Range"
+            value={days}
+            onChange={(e) => setDays(e.target.value as RangeValue)}
+            className="appearance-none h-[44px] pl-10 pr-9 rounded-full bg-[var(--surface)] border border-[var(--line)] shadow-[var(--card-shadow)] text-[14.5px] font-semibold text-[var(--ink)] hover:bg-[var(--hover-bg)] outline-none cursor-pointer transition-colors"
           >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          </button>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="365">Last 12 months</option>
+          </select>
+          <ChevronDown
+            size={15}
+            className="pointer-events-none absolute right-3.5 text-[var(--muted)]"
+          />
         </div>
+
+        <button
+          type="button"
+          onClick={() => void loadData(days)}
+          title="Refresh metrics"
+          aria-label="Refresh metrics"
+          className="w-[44px] h-[44px] rounded-full bg-[var(--surface)] border border-[var(--line)] shadow-[var(--card-shadow)] flex items-center justify-center text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--hover-bg)] transition-colors cursor-pointer"
+        >
+          <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+        </button>
+
+        <Button
+          variant="secondary"
+          size="md"
+          disabled={exporting}
+          onClick={() => void handleExport()}
+        >
+          {exporting ? (
+            <Loader2 size={16} className="animate-spin" />
+          ) : (
+            <Download size={16} />
+          )}
+          <span>Export Report</span>
+        </Button>
+
+        <Button
+          variant="primary"
+          size="md"
+          onClick={() => navigate("/companies/new")}
+        >
+          <Plus size={17} />
+          <span>Create Company</span>
+        </Button>
       </div>
 
       {error && (
-        <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-medium">
+        <div
+          role="alert"
+          className="rounded-[16px] border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
+        >
           {error}
         </div>
       )}
 
       {/* ── Row 1: 6 KPI Cards ────────────────────────────────────── */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        {/* Card 1: Total Companies */}
-        <div className="bg-white rounded-xl border border-cyan-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Total Companies</span>
-            <div className="w-8 h-8 rounded-lg bg-cyan-50 flex items-center justify-center text-cyan-600">
-              <Building2 size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.total_companies?.value != null ? kpis.total_companies.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.total_companies?.change_pct, `vs. previous ${days} days`)}
-        </div>
+      <KpiRow>
+        <KpiCard
+          tone="blue"
+          icon={<Building2 size={17} />}
+          label="Total Companies"
+          value={
+            kpis?.total_companies?.value != null
+              ? kpis.total_companies.value.toLocaleString()
+              : "—"
+          }
+          caption={formatDeltaLabel(kpis?.total_companies?.change_pct) ? undefined : "All registered tenants"}
+          delta={formatDeltaLabel(kpis?.total_companies?.change_pct)}
+        />
+        <KpiCard
+          tone="mint"
+          icon={<Building size={17} />}
+          label="Active Companies"
+          value={
+            kpis?.active_companies?.value != null
+              ? kpis.active_companies.value.toLocaleString()
+              : "—"
+          }
+          caption={activePct}
+          delta={!activePct ? formatDeltaLabel(kpis?.active_companies?.change_pct) : undefined}
+        />
+        <KpiCard
+          tone="peach"
+          icon={<Briefcase size={17} />}
+          label="Active Jobs"
+          caption="Open for applications"
+          value={
+            kpis?.active_jobs?.value != null
+              ? kpis.active_jobs.value.toLocaleString()
+              : "—"
+          }
+          delta={formatDeltaLabel(kpis?.active_jobs?.change_pct)}
+        />
+        <KpiCard
+          tone="mauve"
+          icon={<Users size={17} />}
+          label="Total Candidates"
+          value={
+            kpis?.total_candidates?.value != null
+              ? kpis.total_candidates.value.toLocaleString()
+              : "—"
+          }
+          delta={formatDeltaLabel(kpis?.total_candidates?.change_pct)}
+        />
+        <KpiCard
+          tone="teal"
+          icon={<Calendar size={17} />}
+          label="Interviews"
+          caption={`Last ${days} days`}
+          value={
+            kpis?.interviews?.value != null
+              ? kpis.interviews.value.toLocaleString()
+              : "—"
+          }
+          delta={formatDeltaLabel(kpis?.interviews?.change_pct)}
+        />
+        <KpiCard
+          tone="coral"
+          icon={<Award size={17} />}
+          label="Hires"
+          caption={`Last ${days} days`}
+          value={
+            kpis?.hires?.value != null ? kpis.hires.value.toLocaleString() : "—"
+          }
+          delta={formatDeltaLabel(kpis?.hires?.change_pct)}
+        />
+      </KpiRow>
 
-        {/* Card 2: Active Companies */}
-        <div className="bg-white rounded-xl border border-emerald-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Active Companies</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600">
-              <Building size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.active_companies?.value != null ? kpis.active_companies.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.active_companies?.change_pct)}
-        </div>
+      {/* ── Row 2: Recruitment Activity + Recruitment Pipeline ────── */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,60fr)_minmax(0,40fr)] gap-5 items-stretch">
+        <Card>
+          <CardHeader
+            title="Recruitment Activity"
+            subtitle="Applications, interviews and hires over time"
+            actions={
+              <PillTabs<RangeValue>
+                ariaLabel="Recruitment activity time range"
+                value={days}
+                onChange={setDays}
+                options={[
+                  { value: "7", label: "7D" },
+                  { value: "30", label: "30D" },
+                  { value: "90", label: "90D" },
+                  { value: "365", label: "12M" },
+                ]}
+              />
+            }
+          />
 
-        {/* Card 3: Active Jobs */}
-        <div className="bg-white rounded-xl border border-blue-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Active Jobs</span>
-            <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600">
-              <Briefcase size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.active_jobs?.value != null ? kpis.active_jobs.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.active_jobs?.change_pct)}
-        </div>
-
-        {/* Card 4: Total Candidates */}
-        <div className="bg-white rounded-xl border border-purple-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Total Candidates</span>
-            <div className="w-8 h-8 rounded-lg bg-purple-50 flex items-center justify-center text-purple-600">
-              <Users size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.total_candidates?.value != null ? kpis.total_candidates.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.total_candidates?.change_pct)}
-        </div>
-
-        {/* Card 5: Interviews */}
-        <div className="bg-white rounded-xl border border-orange-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Interviews</span>
-            <div className="w-8 h-8 rounded-lg bg-orange-50 flex items-center justify-center text-orange-600">
-              <Calendar size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.interviews?.value != null ? kpis.interviews.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.interviews?.change_pct)}
-        </div>
-
-        {/* Card 6: Hires (Selected) */}
-        <div className="bg-white rounded-xl border border-green-100 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500">Hires (Selected)</span>
-            <div className="w-8 h-8 rounded-lg bg-green-50 flex items-center justify-center text-green-600">
-              <CheckCircle size={16} />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {kpis?.hires?.value != null ? kpis.hires.value.toLocaleString() : "—"}
-          </div>
-          {renderChangePct(kpis?.hires?.change_pct)}
-        </div>
-      </div>
-
-      {/* ── Row 2: Recruitment Activity Trend + Recruitment Funnel + Quick Actions ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left: Recruitment Activity Trend (7 cols) */}
-        <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-2">
-              <BarChart3 size={18} className="text-teal-600" />
-              <h2 className="text-sm font-bold text-slate-900">Recruitment Activity Trend</h2>
-            </div>
-
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs font-semibold">
-              <button
-                onClick={() => setActiveTrendTab("all")}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  activeTrendTab === "all" ? "bg-white text-teal-700 shadow-xs" : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                All
-              </button>
-              <button
-                onClick={() => setActiveTrendTab("applications")}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  activeTrendTab === "applications" ? "bg-emerald-500 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                Applications
-              </button>
-              <button
-                onClick={() => setActiveTrendTab("interviews")}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  activeTrendTab === "interviews" ? "bg-blue-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                Interviews
-              </button>
-              <button
-                onClick={() => setActiveTrendTab("hires")}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  activeTrendTab === "hires" ? "bg-purple-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                Hires
-              </button>
-            </div>
-          </div>
-
-          {!data?.activity_trend || data.activity_trend.length === 0 ? (
-            <div className="h-64 flex items-center justify-center text-xs text-slate-400 text-center">
-              No recruitment activity recorded for this period yet.
-            </div>
-          ) : (
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={data.activity_trend} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                  <XAxis dataKey="date" tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                  <YAxis tickLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                  <Tooltip
-                    contentStyle={{ backgroundColor: "#ffffff", borderRadius: "8px", border: "1px solid #e2e8f0", fontSize: "12px" }}
-                  />
-                  {(activeTrendTab === "all" || activeTrendTab === "applications") && (
-                    <Line type="monotone" dataKey="applications" stroke="#10b981" strokeWidth={2.5} dot={{ r: 3 }} name="Applications" />
-                  )}
-                  {(activeTrendTab === "all" || activeTrendTab === "interviews") && (
-                    <Line type="monotone" dataKey="interviews" stroke="#3b82f6" strokeWidth={2.5} dot={{ r: 3 }} name="Interviews" />
-                  )}
-                  {(activeTrendTab === "all" || activeTrendTab === "hires") && (
-                    <Line type="monotone" dataKey="hires" stroke="#8b5cf6" strokeWidth={2.5} dot={{ r: 3 }} name="Hires" />
-                  )}
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
-
-        {/* Middle: Recruitment Funnel (3 cols) */}
-        <div className="lg:col-span-3 bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center gap-2 mb-3">
-            <div className="w-5 h-5 rounded-full bg-teal-50 text-teal-600 flex items-center justify-center text-xs font-bold">
-              ▼
-            </div>
-            <h2 className="text-sm font-bold text-slate-900">Recruitment Funnel <span className="text-xs font-normal text-slate-500">(Last {days} Days)</span></h2>
-          </div>
-
-          {!data?.funnel || data.funnel.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-400">
-              No funnel data recorded yet.
-            </div>
-          ) : (
-            <div className="space-y-2 py-1">
-              {data.funnel.map((step, idx) => {
-                const colors = [
-                  "bg-blue-600",
-                  "bg-teal-500",
-                  "bg-emerald-500",
-                  "bg-amber-500",
-                  "bg-orange-500",
-                ];
-                const bg = colors[idx % colors.length];
+          <div className="flex flex-wrap items-center justify-between gap-2 py-3 mb-3 border-y border-[var(--line)]">
+            <div className="flex flex-wrap items-center gap-3">
+              {ACTIVITY_SERIES.map((s) => {
+                const isOff = !!hiddenSeries[s.key];
                 return (
-                  <div key={step.stage} className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                      <span>{step.stage}</span>
-                      <span className="text-slate-900 font-bold">
-                        {step.count.toLocaleString()} {step.percentage < 100 ? `(${step.percentage}%)` : ""}
-                      </span>
-                    </div>
-                    <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${bg} transition-all duration-500`}
-                        style={{ width: `${step.percentage > 0 ? Math.max(5, step.percentage) : 0}%` }}
-                      />
-                    </div>
-                  </div>
+                  <button
+                    key={s.key}
+                    type="button"
+                    aria-pressed={!isOff}
+                    onClick={() => toggleSeries(s.key)}
+                    className={`inline-flex items-center gap-2 rounded-[8px] px-1.5 py-0.5 text-[14.5px] transition-opacity cursor-pointer ${
+                      isOff
+                        ? "opacity-40 line-through"
+                        : "text-[var(--muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: s.color }}
+                    />
+                    <span>{s.label}</span>
+                  </button>
                 );
               })}
             </div>
-          )}
-          <div className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-100">
-            Funnel stage distribution across all tenants
+            <span className="text-[13.5px] text-[var(--muted)]">
+              All series share one count scale
+            </span>
           </div>
-        </div>
 
-        {/* Right: Quick Actions (2 cols) */}
-        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center gap-1.5 mb-3 text-amber-500 font-bold text-xs uppercase tracking-wider">
-              <span>⚡</span> Quick Actions
-            </div>
-
-            <div className="space-y-2">
-              <button
-                onClick={() => navigate("/companies")}
-                className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 transition text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <Plus size={14} className="text-emerald-600" />
-                  <span>Create Company</span>
-                </div>
-                <ChevronRight size={14} className="text-slate-400" />
-              </button>
-
-              <button
-                onClick={() => navigate("/settings?tab=roles")}
-                className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 transition text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <UserPlus size={14} className="text-blue-600" />
-                  <span>Create Company Admin</span>
-                </div>
-                <ChevronRight size={14} className="text-slate-400" />
-              </button>
-
-              <button
-                onClick={() => navigate("/settings?tab=branding")}
-                className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 transition text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <Settings size={14} className="text-slate-600" />
-                  <span>Platform Settings</span>
-                </div>
-                <ChevronRight size={14} className="text-slate-400" />
-              </button>
-
-              <button
-                onClick={() => navigate("/analytics")}
-                className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 transition text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <BarChart3 size={14} className="text-purple-600" />
-                  <span>View Reports</span>
-                </div>
-                <ChevronRight size={14} className="text-slate-400" />
-              </button>
-
-              <button
-                onClick={() => navigate("/platform/plans")}
-                className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 transition text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <CreditCard size={14} className="text-teal-600" />
-                  <span>Manage Plans & Billing</span>
-                </div>
-                <ChevronRight size={14} className="text-slate-400" />
-              </button>
-            </div>
+          <div className="flex-1 min-h-[260px]">
+            {!data?.activity_trend || data.activity_trend.length === 0 ? (
+              <div className="h-[260px] flex items-center justify-center text-sm text-[var(--muted)]">
+                No recruitment activity recorded for this period yet.
+              </div>
+            ) : (
+              <div className="h-[270px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart
+                    data={data.activity_trend}
+                    margin={{ top: 10, right: 14, left: -12, bottom: 4 }}
+                  >
+                    <defs>
+                      {ACTIVITY_SERIES.map((s) => (
+                        <linearGradient
+                          key={s.key}
+                          id={`sa-grad-${s.key}`}
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop offset="5%" stopColor={s.color} stopOpacity={0.14} />
+                          <stop offset="95%" stopColor={s.color} stopOpacity={0.01} />
+                        </linearGradient>
+                      ))}
+                    </defs>
+                    <CartesianGrid
+                      strokeDasharray="0"
+                      vertical={false}
+                      stroke="var(--line)"
+                    />
+                    <XAxis
+                      dataKey="date"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 12, fill: "var(--muted)" }}
+                      dy={6}
+                    />
+                    <YAxis
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 12, fill: "var(--muted)" }}
+                      allowDecimals={false}
+                    />
+                    <Tooltip
+                      content={<ActivityTooltip />}
+                      cursor={{ stroke: "#68717D", strokeDasharray: "3 3" }}
+                    />
+                    {ACTIVITY_SERIES.map((s) =>
+                      hiddenSeries[s.key] ? null : (
+                        <Area
+                          key={s.key}
+                          type="monotone"
+                          dataKey={s.key}
+                          name={s.label}
+                          stroke={s.color}
+                          strokeWidth={2.2}
+                          fill={`url(#sa-grad-${s.key})`}
+                          dot={{
+                            r: 4,
+                            fill: s.color,
+                            stroke: "#ffffff",
+                            strokeWidth: 2,
+                          }}
+                          activeDot={{
+                            r: 6.5,
+                            fill: s.color,
+                            stroke: "#ffffff",
+                            strokeWidth: 2.5,
+                          }}
+                        />
+                      )
+                    )}
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </div>
-        </div>
+        </Card>
+
+        <ConcentricPipeline
+          stages={data?.funnel || []}
+          rangeLabel={rangeLabel}
+        />
       </div>
 
-      {/* ── Row 3: Recent Companies + Company Activity + Recent Activity ────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left: Recent Companies (5 cols) */}
-        <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <Building2 size={16} className="text-teal-600" />
-              <h2 className="text-sm font-bold text-slate-900">Recent Companies</h2>
-            </div>
-            <button
-              onClick={() => navigate("/companies")}
-              className="text-xs font-semibold text-teal-600 hover:text-teal-800 flex items-center gap-1 cursor-pointer"
-            >
-              View All Companies →
-            </button>
+      {/* ── Row 3: Company Activity (Top tenants horizontal bars) ─── */}
+      {hasTenantVolume && (
+        <Card>
+          <CardHeader
+            title="Company Activity"
+            subtitle="Top 7 tenants by volume"
+            actions={
+              <PillTabs<CompanyMetric>
+                ariaLabel="Company activity metric"
+                value={companyMetric}
+                onChange={setCompanyMetric}
+                options={[
+                  { value: "candidates", label: "Candidates" },
+                  { value: "interviews", label: "Interviews" },
+                ]}
+              />
+            }
+          />
+          <div className="divide-y divide-[var(--line)]">
+            {topTenants.map((tenant) => {
+              const pct = Math.max(
+                tenant.value > 0 ? 3 : 0,
+                (tenant.value / maxTenantVal) * 100
+              );
+              return (
+                <div
+                  key={tenant.id}
+                  title={`${tenant.name}: ${tenant.value.toLocaleString()}`}
+                  className="grid grid-cols-[140px_minmax(0,1fr)_64px] sm:grid-cols-[240px_minmax(0,1fr)_72px] items-center gap-4 py-3 text-[15px]"
+                >
+                  <span className="truncate font-medium text-[var(--ink)]">
+                    {tenant.name}
+                  </span>
+                  <div className="h-[10px] rounded-full bg-[var(--hover-bg)] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[var(--bl)] transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span className="text-right font-semibold text-[var(--ink)] tabular-nums">
+                    {tenant.value.toLocaleString()}
+                  </span>
+                </div>
+              );
+            })}
           </div>
+        </Card>
+      )}
 
+      {/* ── Row 4: Recent Companies Table ─────────────────────────── */}
+      <Card>
+        <CardHeader
+          title="Recent Companies"
+          subtitle="Most recently registered tenants"
+          actions={
+            <Button variant="link" onClick={() => navigate("/companies")}>
+              <span>View All Companies</span>
+              <ExternalLink size={14} />
+            </Button>
+          }
+        />
+
+        {!data?.recent_companies || data.recent_companies.length === 0 ? (
+          <div className="py-10 text-center text-sm text-[var(--muted)]">
+            No companies registered yet.
+          </div>
+        ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
+            <table className="w-full border-separate border-spacing-0 text-left">
               <thead>
-                <tr className="border-b border-slate-100 text-slate-500 font-semibold">
-                  <th className="pb-2.5 pr-2">#</th>
-                  <th className="pb-2.5 px-2">Company</th>
-                  <th className="pb-2.5 px-2">Industry</th>
-                  <th className="pb-2.5 px-2">Jobs</th>
-                  <th className="pb-2.5 px-2">Candidates</th>
-                  <th className="pb-2.5 px-2">Status</th>
+                <tr className="text-[14.5px] font-semibold text-[var(--ink-2)]">
+                  <th className="py-3 px-3 whitespace-nowrap">Company</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Industry</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Plan</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">Jobs</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">
+                    Candidates
+                  </th>
+                  <th className="py-3 px-3 whitespace-nowrap">Status</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Created</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">
+                    Action
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
-                {!data?.recent_companies || data.recent_companies.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-xs text-slate-400">
-                      No companies registered yet.
-                    </td>
-                  </tr>
-                ) : (
-                  data.recent_companies.map((c, i) => (
-                    <tr key={c.id || i} className="hover:bg-slate-50/70 transition">
-                      <td className="py-2.5 pr-2 text-slate-400">{i + 1}</td>
-                      <td className="py-2.5 px-2 font-bold text-slate-900">{c.name}</td>
-                      <td className="py-2.5 px-2 text-slate-500">{c.industry}</td>
-                      <td className="py-2.5 px-2 font-semibold text-slate-700">{c.jobs}</td>
-                      <td className="py-2.5 px-2 font-semibold text-slate-700">{c.candidates.toLocaleString()}</td>
-                      <td className="py-2.5 px-2">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          ● {c.status}
-                        </span>
+              <tbody>
+                {data.recent_companies.slice(0, 5).map((c) => {
+                  const full = companyById.get(c.id);
+                  const slug = full?.slug;
+                  const plan = full?.plan;
+                  return (
+                    <tr
+                      key={c.id}
+                      onClick={() =>
+                        navigate(`/companies?company=${encodeURIComponent(c.id)}`)
+                      }
+                      className="cursor-pointer hover:bg-[var(--hover-bg)]/60 transition-colors"
+                    >
+                      <td className="py-3 px-3 border-t border-[var(--line)] whitespace-nowrap">
+                        <div className="flex items-center gap-3">
+                          <Avatar
+                            name={c.name}
+                            src={c.logo_url || full?.logo_url}
+                            size="md"
+                            shape="rounded"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[15px] text-[var(--ink)] leading-tight">
+                              {c.name}
+                            </div>
+                            {slug && (
+                              <div className="text-[13px] text-[var(--muted)] leading-tight mt-0.5">
+                                {slug}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 border-t border-[var(--line)] text-[14.5px] text-[var(--ink)] whitespace-nowrap">
+                        {c.industry || "—"}
+                      </td>
+                      <td className="py-3 px-3 border-t border-[var(--line)] whitespace-nowrap">
+                        {plan ? (
+                          <StatusPill label={plan} dot={false} />
+                        ) : (
+                          <span className="text-[14px] text-[var(--muted)]">—</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 border-t border-[var(--line)] text-right font-medium text-[15px] text-[var(--ink)] tabular-nums whitespace-nowrap">
+                        {c.jobs.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-3 border-t border-[var(--line)] text-right font-medium text-[15px] text-[var(--ink)] tabular-nums whitespace-nowrap">
+                        {c.candidates.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-3 border-t border-[var(--line)] whitespace-nowrap">
+                        <StatusPill label={c.status} />
+                      </td>
+                      <td className="py-3 px-3 border-t border-[var(--line)] text-[14.5px] text-[var(--ink)] whitespace-nowrap">
+                        {formatDay(c.created_on)}
+                      </td>
+                      <td
+                        className="py-3 px-3 border-t border-[var(--line)] text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Button
+                          variant="link"
+                          onClick={() =>
+                            navigate(
+                              `/companies?company=${encodeURIComponent(c.id)}`
+                            )
+                          }
+                        >
+                          View
+                        </Button>
                       </td>
                     </tr>
-                  ))
-                )}
+                  );
+                })}
               </tbody>
             </table>
           </div>
-        </div>
+        )}
+      </Card>
 
-        {/* Middle: Company Activity (3 cols) */}
-        <div className="lg:col-span-3 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center gap-2 mb-4">
-            <BarChart3 size={16} className="text-teal-600" />
-            <h2 className="text-sm font-bold text-slate-900">Company Activity</h2>
+      {/* ── Row 5: Quick Actions + Recent Activity ────────────────── */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,35fr)_minmax(0,65fr)] gap-5 items-stretch">
+        <Card>
+          <CardHeader title="Quick Actions" />
+          <div className="flex flex-col gap-2.5">
+            {QUICK_ACTIONS.map((qa) => (
+              <button
+                key={qa.label}
+                type="button"
+                onClick={() => navigate(qa.to)}
+                className="group flex items-center gap-3.5 w-full min-h-[64px] p-2.5 pr-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-left hover:bg-[var(--hover-bg)] hover:-translate-y-0.5 transition-all cursor-pointer"
+              >
+                <span
+                  className="w-11 h-11 rounded-[12px] grid place-items-center shrink-0"
+                  style={{ backgroundColor: qa.bg, color: qa.fg }}
+                >
+                  {qa.icon}
+                </span>
+                <span className="flex-1 text-[15px] font-semibold text-[var(--ink)] truncate">
+                  {qa.label}
+                </span>
+                <ChevronRight
+                  size={17}
+                  className="text-[var(--muted)] group-hover:translate-x-0.5 transition-transform shrink-0"
+                />
+              </button>
+            ))}
           </div>
+        </Card>
 
-          <div className="space-y-3.5 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 text-slate-600">
-                <Users size={14} className="text-orange-500" />
-                New Companies Registered
-              </span>
-              <span className="font-bold text-slate-900">
-                {data?.company_activity?.new_companies_registered != null
-                  ? data.company_activity.new_companies_registered.toLocaleString()
-                  : "—"}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 text-slate-600">
-                <Briefcase size={14} className="text-blue-500" />
-                Jobs Published
-              </span>
-              <span className="font-bold text-slate-900">
-                {data?.company_activity?.jobs_published != null
-                  ? data.company_activity.jobs_published.toLocaleString()
-                  : "—"}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 text-slate-600">
-                <Users size={14} className="text-teal-500" />
-                New Candidates
-              </span>
-              <span className="font-bold text-slate-900">
-                {data?.company_activity?.new_candidates != null
-                  ? data.company_activity.new_candidates.toLocaleString()
-                  : "—"}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 text-slate-600">
-                <Calendar size={14} className="text-amber-500" />
-                Interviews Scheduled
-              </span>
-              <span className="font-bold text-slate-900">
-                {data?.company_activity?.interviews_scheduled != null
-                  ? data.company_activity.interviews_scheduled.toLocaleString()
-                  : "—"}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 text-slate-600">
-                <CheckCircle size={14} className="text-emerald-500" />
-                Candidates Selected
-              </span>
-              <span className="font-bold text-slate-900">
-                {data?.company_activity?.candidates_selected != null
-                  ? data.company_activity.candidates_selected.toLocaleString()
-                  : "—"}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 text-slate-600">
-                <Clock size={14} className="text-rose-500" />
-                Jobs Closing in 7 Days
-              </span>
-              <span className="font-bold text-slate-900">
-                {data?.company_activity?.jobs_closing_7d != null
-                  ? data.company_activity.jobs_closing_7d.toLocaleString()
-                  : "—"}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Recent Activity (4 cols) */}
-        <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <Clock size={16} className="text-teal-600" />
-              <h2 className="text-sm font-bold text-slate-900">Recent Activity</h2>
-            </div>
-            <button
-              onClick={() => navigate("/audit-log")}
-              className="text-xs font-semibold text-teal-600 hover:text-teal-800 cursor-pointer"
-            >
-              View All
-            </button>
-          </div>
+        <Card>
+          <CardHeader
+            title="Recent Activity"
+            subtitle="Recent administrative and platform events"
+            actions={
+              <Button variant="link" onClick={() => navigate("/audit-log")}>
+                <span>Open audit logs</span>
+                <ExternalLink size={14} />
+              </Button>
+            }
+          />
 
           {!data?.recent_activity || data.recent_activity.length === 0 ? (
-            <div className="py-8 text-center text-xs text-slate-400">
+            <div className="flex-1 flex items-center justify-center py-10 text-sm text-[var(--muted)]">
               No recent platform activity yet.
             </div>
           ) : (
-            <div className="space-y-3.5">
+            <div className="flex flex-col">
               {data.recent_activity.map((act, idx) => {
-                const dots = ["bg-purple-500", "bg-emerald-500", "bg-blue-500", "bg-teal-500", "bg-amber-500"];
-                const dotBg = dots[idx % dots.length];
+                const dotColor =
+                  ACTIVITY_DOT_COLORS[idx % ACTIVITY_DOT_COLORS.length];
+                const isLast = idx === data.recent_activity.length - 1;
                 return (
-                  <div key={act.id || idx} className="flex items-start gap-2.5 text-xs">
-                    <span className={`w-2 h-2 rounded-full mt-1 shrink-0 ${dotBg}`} />
-                    <div className="flex-1">
-                      <p className="font-medium text-slate-800 leading-snug">{act.description}</p>
-                      <span className="text-[11px] text-slate-400">{act.time_ago}</span>
+                  <div
+                    key={act.id || idx}
+                    className="relative grid grid-cols-[12px_minmax(0,1fr)_auto] gap-3.5 items-start py-2.5"
+                  >
+                    {!isLast && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-[5px] top-[24px] bottom-[-8px] w-px bg-[var(--line)]"
+                      />
+                    )}
+                    <span
+                      aria-hidden="true"
+                      className="w-[11px] h-[11px] rounded-full mt-1.5 relative z-10"
+                      style={{ backgroundColor: dotColor }}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[15px] font-semibold text-[var(--ink)] leading-snug">
+                        {humanizeAction(act.action || act.entity_type || "Platform event")}
+                      </div>
+                      <p className="text-[14px] text-[var(--muted)] mt-0.5 leading-snug">
+                        {humanizeAction(act.description ?? "")}
+                      </p>
                     </div>
+                    <span className="text-[13.5px] text-[var(--muted)] whitespace-nowrap pt-0.5">
+                      {act.time_ago}
+                    </span>
                   </div>
                 );
               })}
             </div>
           )}
-        </div>
+        </Card>
       </div>
     </div>
   );

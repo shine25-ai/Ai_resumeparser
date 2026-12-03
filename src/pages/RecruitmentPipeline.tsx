@@ -43,6 +43,15 @@ import {
   type StageType,
 } from "../utils/pipelineApi";
 
+/** White or near-black text, whichever reads better on a stage colour (light stages like yellow get dark text). */
+function readableTextOn(hex: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return "#ffffff";
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum > 0.3 ? "#171B24" : "#ffffff";
+}
+
 const REJECTION_REASONS = [
   "Skill Mismatch",
   "Experience Gap",
@@ -452,7 +461,7 @@ export default function RecruitmentPipeline() {
             <button
               type="button"
               onClick={() => navigate("/upload")}
-              className="flex items-center gap-2 h-10 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm rounded-xl shadow-xs transition-colors shrink-0"
+              className="flex items-center gap-2 h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-xl shadow-xs transition-colors shrink-0"
             >
               <Plus size={16} />
               <span>Add Candidate</span>
@@ -577,7 +586,7 @@ export default function RecruitmentPipeline() {
             onClick={() => setActiveTab("pipeline")}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg transition-all ${
               activeTab === "pipeline"
-                ? "bg-emerald-600 text-white shadow-xs font-semibold"
+                ? "bg-indigo-600 text-white shadow-xs font-semibold"
                 : "text-slate-600 hover:text-slate-900 hover:bg-white/50"
             }`}
           >
@@ -589,7 +598,7 @@ export default function RecruitmentPipeline() {
             onClick={() => setActiveTab("list")}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg transition-all ${
               activeTab === "list"
-                ? "bg-emerald-600 text-white shadow-xs font-semibold"
+                ? "bg-indigo-600 text-white shadow-xs font-semibold"
                 : "text-slate-600 hover:text-slate-900 hover:bg-white/50"
             }`}
           >
@@ -601,7 +610,7 @@ export default function RecruitmentPipeline() {
             onClick={() => setActiveTab("analytics")}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg transition-all ${
               activeTab === "analytics"
-                ? "bg-emerald-600 text-white shadow-xs font-semibold"
+                ? "bg-indigo-600 text-white shadow-xs font-semibold"
                 : "text-slate-600 hover:text-slate-900 hover:bg-white/50"
             }`}
           >
@@ -613,7 +622,7 @@ export default function RecruitmentPipeline() {
             onClick={() => setActiveTab("stages")}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg transition-all ${
               activeTab === "stages"
-                ? "bg-emerald-600 text-white shadow-xs font-semibold"
+                ? "bg-indigo-600 text-white shadow-xs font-semibold"
                 : "text-slate-600 hover:text-slate-900 hover:bg-white/50"
             }`}
           >
@@ -946,10 +955,11 @@ export default function RecruitmentPipeline() {
                       </div>
                       <div className="flex-1 bg-slate-100 h-6 rounded-lg overflow-hidden flex items-center">
                         <div
-                          className="h-full rounded-lg flex items-center px-2 text-[11px] font-bold text-white transition-all duration-500"
+                          className="h-full rounded-lg flex items-center px-2 text-[11px] font-bold transition-all duration-500"
                           style={{
                             width: `${barWidthPct}%`,
                             backgroundColor: item.colour || "#6366f1",
+                            color: readableTextOn(item.colour || "#6366f1"),
                           }}
                         >
                           <span className="truncate">{item.count}</span>

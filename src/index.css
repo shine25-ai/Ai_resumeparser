@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* dark: classes follow the in-app dark mode toggle (html.dark), not only the OS setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-primary: var(--brand);
   --color-primary-hover: var(--brand-700);
@@ -7,16 +10,35 @@
   --color-accent: var(--accent);
   --color-background: var(--app-bg);
   --color-surface: var(--surface);
-  --color-text-main: #0f172a;
-  --color-text-muted: #64748b;
-  --font-sans: var(--brand-font), "Inter", "Roboto", "Helvetica Neue", sans-serif;
+  --color-text-main: var(--ink);
+  --color-text-muted: var(--muted);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-hover: var(--hover-bg);
+  --color-brand-dark: var(--dark-pill);
+  --color-pastel-blue: var(--pe);
+  --color-pastel-mint: var(--mt);
+  --color-pastel-peach: var(--pc);
+  --color-pastel-pink: var(--pk);
+  --color-pastel-lavender: var(--lv);
+  --color-tone-blue: var(--bl);
+  --color-tone-mint: var(--lm);
+  --color-tone-mauve: var(--mg);
+  --color-tone-peach: var(--or);
+  /* Secondary text greys, darkened from Tailwind's defaults so captions pass WCAG AA (4.5:1) on white and the
+     pale card backgrounds. Dark mode sets its own text greys below. */
+  --color-slate-400: #637085;
+  --color-slate-500: #556274;
+  --font-sans: var(--brand-font), "Plus Jakarta Sans", "DM Sans", system-ui, "Segoe UI", Arial, sans-serif;
 }
 
 /*
  * ── White-label theme tokens ─────────────────────────────────────────────────
  * ThemeProvider (src/theme/ThemeProvider.tsx) sets the --brand*, --accent, --sidebar-*, --app-bg, --radius-scale
- * and --brand-font variables from the company's branding. The defaults below are the platform look (navy sidebar,
- * teal primary) and are used until the branding loads, and on pages with no branding.
+ * and --brand-font variables from the company's branding. The defaults below are the platform look (soft slate
+ * canvas, crisp white cards, #1A1D24 primary) and are used until the branding loads, and on pages with no branding.
  *
  * The whole "indigo" scale is the brand colour: every existing bg-/text-/border-/ring-indigo-* class follows the
  * company's primary colour without touching the components. Status colours (emerald, rose, amber, sky) keep
@@ -24,14 +46,52 @@
  */
 :root {
   /* ThemeProvider sets the --light-* / --dark-* inputs; these pick the right one for the mode. */
-  --brand: var(--light-brand, #1c7975);
-  --accent: var(--light-accent, #3b82f6);
-  --sidebar-bg: var(--light-sidebar-bg, #0b2240);
-  --sidebar-text: var(--light-sidebar-text, #cbd5e1);
-  --app-bg: var(--light-bg, #f4f7fb);
+  --brand: var(--light-brand, #1A1D24);
+  --accent: var(--light-accent, #507DA5);
+  --sidebar-bg: var(--light-sidebar-bg, #1A1D24);
+  --sidebar-text: var(--light-sidebar-text, #E5E7EB);
+  --app-bg: var(--light-bg, #F5F6F8);
   --surface: #ffffff;
-  --brand-font: "Inter";
+  --shell-bg: #FAFAFC;
+  --brand-font: "Plus Jakarta Sans";
   --radius-scale: 1;
+
+  /* Prototype design tokens */
+  --ink: #171B24;
+  --ink-2: #343B46;
+  --muted: #4B5563;
+  --line: #E7E9ED;
+  --hover-bg: #F0F2F5;
+  --dark-pill: #1A1D24;
+
+  --pe: #DCE5F1;
+  --mt: #E2EAE1;
+  --pc: #F0E3DA;
+  --pk: #E8DFE9;
+  --lv: #E5E8ED;
+
+  --bl: #507DA5;
+  --lm: #638B79;
+  --mg: #A57D94;
+  --or: #C18A62;
+
+  --kpi-blue-bg: #E5ECF5;
+  --kpi-blue-fg: #38597D;
+  --kpi-green-bg: #E4EDE5;
+  --kpi-green-fg: #3A6350;
+  --kpi-peach-bg: #F3E9DA;
+  --kpi-peach-fg: #80613C;
+  --kpi-mauve-bg: #EBE3EF;
+  --kpi-mauve-fg: #755681;
+  --kpi-teal-bg: #E2ECEE;
+  --kpi-teal-fg: #426773;
+  --kpi-coral-bg: #F0E4E0;
+  --kpi-coral-fg: #7A5244;
+
+  --card-radius: 20px;
+  --card-shadow: 0 1px 2px rgba(34, 38, 49, 0.05), 0 16px 36px -16px rgba(34, 38, 49, 0.18);
+  --kpi-shadow: 0 1px 2px rgba(23, 27, 36, 0.04), 0 6px 16px -10px rgba(23, 27, 36, 0.12);
+  --shell-shadow: 0 36px 80px -32px rgba(34, 38, 49, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.85);
 
   --brand-700: color-mix(in oklab, var(--brand) 82%, black);
   --color-indigo-50: color-mix(in oklab, var(--brand) 7%, white);
@@ -58,9 +118,58 @@
 html.dark {
   --app-bg: var(--dark-bg, #0b1120);
   --surface: var(--dark-surface, #111827);
-  --sidebar-bg: var(--dark-sidebar-bg, #070f1f);
-  --brand: var(--dark-brand, var(--light-brand, #1c7975));
-  --brand-text-on-dark: color-mix(in oklab, var(--brand) 55%, white);
+  --shell-bg: #0f172a;
+  --sidebar-bg: var(--dark-sidebar-bg, #111827);
+  --sidebar-text: #e2e8f0;
+  --brand: var(--dark-brand, var(--light-brand, #3b82f6));
+  --brand-text-on-dark: color-mix(in oklab, var(--brand) 40%, white);
+
+  --ink: #f1f5f9;
+  --ink-2: #e2e8f0;
+  --muted: #94a3b8;
+  --line: #243044;
+  --hover-bg: #1e293b;
+  --dark-pill: #273244;
+
+  --pe: rgba(80, 125, 165, 0.22);
+  --mt: rgba(99, 139, 121, 0.22);
+  --pc: rgba(193, 138, 98, 0.22);
+  --pk: rgba(165, 125, 148, 0.22);
+  --lv: rgba(148, 163, 184, 0.18);
+
+  --bl: #7aa7cf;
+  --lm: #7fb39c;
+  --mg: #c69db5;
+  --or: #d9a47d;
+
+  --kpi-blue-bg: rgba(80, 125, 165, 0.22);
+  --kpi-blue-fg: #93c5fd;
+  --kpi-green-bg: rgba(99, 139, 121, 0.22);
+  --kpi-green-fg: #6ee7b7;
+  --kpi-peach-bg: rgba(193, 138, 98, 0.22);
+  --kpi-peach-fg: #fdba74;
+  --kpi-mauve-bg: rgba(165, 125, 148, 0.22);
+  --kpi-mauve-fg: #d8b4fe;
+  --kpi-teal-bg: rgba(66, 103, 115, 0.25);
+  --kpi-teal-fg: #67e8f9;
+  --kpi-coral-bg: rgba(137, 94, 80, 0.24);
+  --kpi-coral-fg: #fda4af;
+
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 16px 36px -16px rgba(0, 0, 0, 0.45);
+  --kpi-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 6px 16px -10px rgba(0, 0, 0, 0.35);
+  --shell-shadow: 0 36px 80px -32px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+/* A company's own sidebar colour on the Figma rail: the rail's tokens follow --sidebar-bg / --sidebar-text,
+   so items, hover, flyouts and the company switcher all take the company's colours. */
+.brand-rail {
+  --surface: var(--sidebar-bg);
+  --ink: var(--sidebar-text);
+  --ink-2: var(--sidebar-text);
+  --muted: color-mix(in oklab, var(--sidebar-text) 72%, var(--sidebar-bg));
+  --line: color-mix(in oklab, var(--sidebar-text) 18%, var(--sidebar-bg));
+  --hover-bg: color-mix(in oklab, var(--sidebar-text) 12%, var(--sidebar-bg));
+  color: var(--sidebar-text);
 }
 
 /* The branded navigation rail */
@@ -113,11 +222,38 @@ html.dark {
     color-scheme: light;
   }
   body {
-    @apply text-slate-900 font-sans antialiased selection:bg-indigo-500/20;
+    @apply font-sans antialiased selection:bg-indigo-500/20;
+    color: var(--ink);
     background-color: var(--app-bg);
     margin: 0;
     padding: 0;
     min-height: 100vh;
+  }
+  :focus-visible {
+    outline: 3px solid var(--bl);
+    outline-offset: 2px;
+    border-radius: 12px;
+  }
+}
+
+/* Outer canvas shell (prototype .shell) */
+.app-shell {
+  background-color: var(--shell-bg);
+}
+
+@media (min-width: 768px) {
+  .app-shell {
+    background:
+      radial-gradient(760px 520px at 100% 0%, rgba(220, 229, 241, 0.55), transparent 70%),
+      radial-gradient(700px 460px at 0% 100%, rgba(240, 227, 218, 0.4), transparent 70%),
+      var(--shell-bg);
+    box-shadow: var(--shell-shadow);
+  }
+  html.dark .app-shell {
+    background:
+      radial-gradient(760px 520px at 100% 0%, color-mix(in oklab, var(--brand) 12%, transparent), transparent 70%),
+      radial-gradient(700px 460px at 0% 100%, rgba(165, 125, 148, 0.08), transparent 70%),
+      var(--shell-bg);
   }
 }
 
@@ -278,7 +414,7 @@ html.dark .text-slate-500 {
   color: #94a3b8 !important;
 }
 html.dark .text-slate-400 {
-  color: #64748b !important;
+  color: #8a98ad !important;
 }
 
 /* Subtle Translucent Pastel Icon Tiles, Badges & Pills in Dark Mode */
@@ -365,16 +501,25 @@ html.dark .text-violet-700 {
 }
 html.dark .text-emerald-600,
 html.dark .text-emerald-700,
+html.dark .text-emerald-800,
 html.dark .text-emerald-900 {
   color: #34d399 !important;
 }
 html.dark .text-amber-600,
-html.dark .text-amber-700 {
+html.dark .text-amber-700,
+html.dark .text-amber-800,
+html.dark .text-amber-900 {
   color: #fbbf24 !important;
 }
 html.dark .text-rose-600,
-html.dark .text-rose-700 {
+html.dark .text-rose-700,
+html.dark .text-rose-800 {
   color: #fb7185 !important;
+}
+
+/* Brand-tinted circles (avatars, icon tiles) stay a tint on dark surfaces instead of a light disc. */
+html.dark .bg-indigo-100 {
+  background-color: color-mix(in oklab, var(--brand) 30%, transparent) !important;
 }
 
 /* Hover States in Dark Mode */

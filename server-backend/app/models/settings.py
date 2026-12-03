@@ -6,7 +6,7 @@ class EmailConfigModel(BaseModel):
     smtp_port: int
     smtp_username: str
     smtp_password: str  # Will store encrypted password
-    sender_name: str
+    sender_name: str = ""  # older saved configs have no sender name
     sender_email: EmailStr
     use_tls: bool = True
     use_ssl: bool = False

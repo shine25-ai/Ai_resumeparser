@@ -55,7 +55,8 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
     for (const item of menuFor(user)) {
       if (hit(item.label)) pages.push({ id: `p:${item.path}`, group: "Pages", label: item.label, icon: <FileText size={15} />, go: go(item.path) });
       for (const c of item.children || []) {
-        if (c.label !== item.label && (hit(c.label) || (term && hit(item.label)))) {
+        // A child can share its parent's path ("All Job Openings" = "Jobs & Openings"); list each page once.
+        if (c.label !== item.label && !pages.some((r) => r.id === `p:${c.path}`) && (hit(c.label) || (term && hit(item.label)))) {
           pages.push({ id: `p:${c.path}`, group: "Pages", label: c.label, hint: item.label, icon: <FileText size={15} />, go: go(c.path) });
         }
       }
