@@ -1,0 +1,994 @@
+[
+  {
+    "id": "sign-in",
+    "title": "Sign In",
+    "path": "/login",
+    "role": "Public",
+    "menu": "Entry URL or automatic redirect when signed out",
+    "needs": null,
+    "actions": [
+      "Enter email and password",
+      "Toggle password visibility (eye button)",
+      "Click Sign In",
+      "Complete 2FA prompt if MFA is enabled or required"
+    ]
+  },
+  {
+    "id": "company-sign-in",
+    "title": "Company-Branded Sign In",
+    "path": "/:company/login",
+    "role": "Public",
+    "menu": "Direct company sign-in link (/:company/login)",
+    "needs": "A company slug must exist",
+    "actions": [
+      "Verify company logo and name on login card",
+      "Enter work email and password",
+      "Click Sign In",
+      "Complete 2FA setup or verification if prompted"
+    ]
+  },
+  {
+    "id": "mfa-verify-modal",
+    "title": "Two-Factor Sign-In Setup & Verification",
+    "path": "/login",
+    "role": "Viewer",
+    "menu": "Shown after password check on /login or /:company/login when MFA is active or enforced",
+    "needs": "A valid user account with MFA enabled or enforced by company/platform policy",
+    "note": "Renders inline on the Sign In screen (/login or /:company/login) after email and password succeed.",
+    "actions": [
+      "Scan QR code or copy manual secret on first-time setup",
+      "Save 10 single-use backup codes",
+      "Enter 6-digit authenticator code or backup code",
+      "Click Verify & Sign In (or Confirm & Sign In)"
+    ]
+  },
+  {
+    "id": "accept-invite",
+    "title": "Accept Team Invitation",
+    "path": "/accept-invite",
+    "role": "Public",
+    "menu": "Email invitation link (/accept-invite?token=...)",
+    "needs": "A valid pending invitation token",
+    "actions": [
+      "Review pre-filled email, company, and assigned role",
+      "Enter Full Name",
+      "Set and confirm password",
+      "Click Create Account & Sign In"
+    ]
+  },
+  {
+    "id": "public-jobs-portal",
+    "title": "Public Careers Portal (Default Company)",
+    "path": "/jobs",
+    "role": "Public",
+    "menu": "Public URL /jobs or link from Job Openings / Career Page Builder",
+    "needs": "At least one published job in the default company",
+    "actions": [
+      "Search jobs by title, skill, or keyword",
+      "Filter by Department, Location, or Work Mode",
+      "Click View Details on a job card",
+      "Click Apply Now or track an existing application"
+    ]
+  },
+  {
+    "id": "public-job-redirect",
+    "title": "Direct Public Job Link Redirect",
+    "path": "/jobs/:jobId",
+    "role": "Public",
+    "menu": "Shared job link (/jobs/:jobId)",
+    "needs": "A published job id or slug",
+    "note": "Automatically redirects to /jobs?job=:jobId with the matching job detail drawer open.",
+    "actions": [
+      "Auto-redirect to /jobs?job=:jobId",
+      "Read job description and click Apply Now"
+    ]
+  },
+  {
+    "id": "public-careers-portal",
+    "title": "Public Careers Portal (Directory / Query)",
+    "path": "/careers",
+    "role": "Public",
+    "menu": "Public URL /careers or /careers?company=<slug>",
+    "needs": "An active company with published jobs",
+    "actions": [
+      "Browse open positions for the resolved company",
+      "Search and filter roles by department, location, or employment type",
+      "Open a job posting to read details and apply"
+    ]
+  },
+  {
+    "id": "public-company-careers",
+    "title": "Company Public Careers Page",
+    "path": "/careers/:company",
+    "role": "Public",
+    "menu": "Shared company careers link or custom domain",
+    "needs": "An active company slug and active Career Page status",
+    "actions": [
+      "View branded Hero banner, Story, Perks, Hiring Process, and Open Roles",
+      "Search and filter open jobs",
+      "Open a job posting (?job=:jobId)",
+      "Copy share link or launch Apply Now"
+    ]
+  },
+  {
+    "id": "careers-job-detail-modal",
+    "title": "Public Job Description Detail Modal",
+    "path": "/careers/:company",
+    "role": "Public",
+    "menu": "Click any job card on /careers/:company or /jobs, or open ?job=:jobId",
+    "needs": "A published job opening",
+    "note": "Modal/view opened from a job listing on /careers/:company or /jobs.",
+    "actions": [
+      "Read summary, responsibilities, requirements, skills, and compensation range",
+      "Click Share / Copy Link to copy the ?job=:jobId URL",
+      "Click Apply Now to open the 5-step application form"
+    ]
+  },
+  {
+    "id": "careers-apply-modal",
+    "title": "5-Step Candidate Job Application Form",
+    "path": "/careers/:company",
+    "role": "Public",
+    "menu": "Click Apply Now on a job detail view inside /careers/:company or /jobs",
+    "needs": "A published job opening",
+    "note": "Multi-step modal over /careers/:company or /jobs (Email Verification, Resume Upload/AI Pre-fill, Basic Details & Screening Questions, Work History & Education, Review & Consent).",
+    "actions": [
+      "Step 1: Enter email and click Send Verification Code, then enter 6-digit code",
+      "Step 2: Upload resume (PDF/DOCX/TXT) for AI pre-fill or choose Enter details manually",
+      "Step 3: Fill personal details and job screening questions",
+      "Step 4: Add skills, work experience, and education",
+      "Step 5: Accept privacy/consent checkbox, optionally Save Draft or click Submit Application",
+      "Copy the confirmation tracking link (/track/:token)"
+    ]
+  },
+  {
+    "id": "careers-page-preview",
+    "title": "Careers Page Draft Preview",
+    "path": "/careers/:company/preview",
+    "role": "Viewer",
+    "menu": "Career Page > Career Page Builder > Preview Draft",
+    "needs": "A company slug",
+    "actions": [
+      "Inspect unpublished sections and theme changes safely",
+      "Scroll through Hero, Metrics, About, Team Voices, Perks, Jobs, Process, FAQ, and Footer",
+      "Close preview tab and return to Builder"
+    ]
+  },
+  {
+    "id": "public-careers-integrate",
+    "title": "Public Careers Website Integration Guide",
+    "path": "/careers/:company/integrate",
+    "role": "Public",
+    "menu": "Shareable link from Career Page > Add to Your Website (Share with agency)",
+    "needs": "A company slug",
+    "actions": [
+      "Copy direct Careers Page URL or HTML link",
+      "Copy 2-line script embed snippet for WordPress, Wix, Squarespace, Webflow, or HTML",
+      "Copy React/framework mount snippet",
+      "Review DNS CNAME/TXT setup instructions and troubleshooting tips"
+    ]
+  },
+  {
+    "id": "candidate-tracker",
+    "title": "Candidate Application Status Tracker",
+    "path": "/track/:token",
+    "role": "Public",
+    "menu": "Confirmation page link or status email link (/track/:token)",
+    "needs": "An application tracking token created on submission",
+    "actions": [
+      "View applied job title, company name, and submission date",
+      "Check current pipeline stage and status timeline",
+      "Review scheduled interview details if applicable"
+    ]
+  },
+  {
+    "id": "platform-dashboard",
+    "title": "Platform Dashboard (Super Admin)",
+    "path": "/",
+    "role": "Super Admin",
+    "menu": "Sidebar > Dashboard (Platform Mode)",
+    "needs": null,
+    "actions": [
+      "Review platform-wide KPI cards (Active Companies, Total Users, Jobs, Candidates)",
+      "Switch into any company workspace via Companies table or Sidebar Workspace Switcher",
+      "Jump to Create Company or Plans & Billing",
+      "Monitor recent platform activity"
+    ]
+  },
+  {
+    "id": "company-dashboard",
+    "title": "Company Recruitment Dashboard",
+    "path": "/",
+    "role": "Viewer",
+    "menu": "Sidebar > Dashboard",
+    "needs": "Authenticated company workspace",
+    "actions": [
+      "View KPI metrics (Total Candidates, Active Jobs, Scheduled Interviews, Avg Match Score)",
+      "Inspect Pipeline Funnel and Recent Activity / Upcoming Interviews",
+      "Click quick action shortcuts (Upload Resumes, Create Job, Open Pipeline)",
+      "Dismiss checklist or open Command Palette (Ctrl+K / Cmd+K)"
+    ]
+  },
+  {
+    "id": "companies-list",
+    "title": "All Companies (Platform Tenants)",
+    "path": "/companies",
+    "role": "Super Admin",
+    "menu": "Sidebar > Companies > All Companies",
+    "needs": null,
+    "actions": [
+      "Search and filter companies by status or plan",
+      "Click Open Workspace to impersonate/manage inside a tenant",
+      "Edit company details, assign Plan & Overrides, or suspend/activate a company",
+      "Reset/Invite Company Admin account",
+      "Click Create Company to add a new tenant"
+    ]
+  },
+  {
+    "id": "company-create",
+    "title": "Create Company",
+    "path": "/companies/new",
+    "role": "Super Admin",
+    "menu": "Sidebar > Companies > Create Company",
+    "needs": null,
+    "actions": [
+      "Enter Company Name, URL Slug, Industry, Plan, and Contact details",
+      "Enter Initial Company Admin Name, Email, and temporary Password or Invite option",
+      "Adjust plan overrides (max users, jobs, candidates, AI parses) if needed",
+      "Click Create Company"
+    ]
+  },
+  {
+    "id": "platform-plans",
+    "title": "Plans & Billing Limits",
+    "path": "/platform/plans",
+    "role": "Super Admin",
+    "menu": "Sidebar > Companies > Plans & Billing",
+    "needs": null,
+    "actions": [
+      "Review plan tiers (Starter, Growth, Enterprise, etc.) and active subscriber counts",
+      "Click Edit on a plan to adjust monthly quotas (users, open jobs, candidates, AI parses, storage)",
+      "Toggle plan feature flags (Career Page, Custom Domain, API Keys, MFA enforcement)",
+      "Click Save Changes"
+    ]
+  },
+  {
+    "id": "job-openings",
+    "title": "All Job Openings",
+    "path": "/job-openings",
+    "role": "Viewer",
+    "menu": "Sidebar > Jobs & Openings > All Job Openings (sidebar shown to HR User+; direct link for Viewer+)",
+    "needs": null,
+    "actions": [
+      "Copy or toggle company careers page bar at top (Super Admin/Admin)",
+      "Search jobs and filter by Status (Draft, Open, On Hold, Closed, Pending Approval) or Department",
+      "Click + Create Job Opening to launch editor",
+      "Click Edit, Publish, Duplicate, Save as Template, Approve/Reject, or Archive on a job row",
+      "Open matched Candidates or View on Careers Page"
+    ]
+  },
+  {
+    "id": "job-templates-view",
+    "title": "Job Templates",
+    "path": "/job-openings?view=templates",
+    "role": "Viewer",
+    "menu": "Sidebar > Jobs & Openings > Job Templates",
+    "needs": null,
+    "actions": [
+      "Switch to the Job Templates view",
+      "Click Use Template to pre-fill a new job opening",
+      "Delete or manage saved company templates"
+    ]
+  },
+  {
+    "id": "job-editor-new",
+    "title": "Create Job Opening",
+    "path": "/job-openings/new",
+    "role": "Recruiter",
+    "menu": "Sidebar > Jobs & Openings > Create Job Opening",
+    "needs": null,
+    "actions": [
+      "Optionally click Import JD from File (PDF/DOCX) to extract fields via AI",
+      "Fill Title, Department, Location, Employment Type, Experience, Salary Range, and Openings",
+      "Define Required Skills, Preferred Skills, Responsibilities, and Custom Screening Questions",
+      "Configure Hiring Rounds and Pipeline assignment",
+      "Click Preview to inspect candidate view, then Save as Draft, Submit for Approval, or Publish"
+    ]
+  },
+  {
+    "id": "job-editor-edit",
+    "title": "Edit Job Opening",
+    "path": "/job-openings/:id/edit",
+    "role": "Recruiter",
+    "menu": "Link from All Job Openings > Edit",
+    "needs": "An existing job opening id",
+    "actions": [
+      "Update job description, skills, headcount, salary range, or interview rounds",
+      "Change job status (Draft, Open, On Hold, Closed)",
+      "Save changes or republish to Careers Page"
+    ]
+  },
+  {
+    "id": "job-import-jd-modal",
+    "title": "Import Job Description from File",
+    "path": "/job-openings/new",
+    "role": "Recruiter",
+    "menu": "Click Import from JD / PDF inside Create or Edit Job Opening",
+    "needs": null,
+    "note": "Modal on /job-openings/new or /job-openings/:id/edit to upload a PDF/DOCX JD and auto-populate form fields.",
+    "actions": [
+      "Select or drag a PDF/DOCX job description file",
+      "Click Parse JD",
+      "Review extracted title, skills, and description fields in editor"
+    ]
+  },
+  {
+    "id": "job-preview-modal",
+    "title": "Job Opening Public Card Preview",
+    "path": "/job-openings/new",
+    "role": "Recruiter",
+    "menu": "Click Preview inside Create or Edit Job Opening",
+    "needs": "Draft job fields entered in the editor",
+    "note": "Modal overlay showing how the job will render on the public Careers Page.",
+    "actions": [
+      "Inspect formatted title, tags, responsibilities, and screening questions",
+      "Close preview modal to continue editing or publish"
+    ]
+  },
+  {
+    "id": "upload-resumes",
+    "title": "Upload Resumes (Bulk AI Parser)",
+    "path": "/upload",
+    "role": "HR User",
+    "menu": "Sidebar > Candidates > Upload Resumes",
+    "needs": null,
+    "actions": [
+      "Select a target Job Opening (optional) and source/batch tags",
+      "Drag and drop or browse PDF, DOCX, DOC, or TXT resume files (or ZIP)",
+      "Monitor live AI parsing progress and extracted scores in the upload queue",
+      "Click View Candidate on parsed rows or resolve Duplicate warnings"
+    ]
+  },
+  {
+    "id": "candidate-database",
+    "title": "All Candidates (Candidate Database)",
+    "path": "/database",
+    "role": "Viewer",
+    "menu": "Sidebar > Candidates > All Candidates",
+    "needs": null,
+    "actions": [
+      "Search by name, email, phone, skills, or keywords",
+      "Filter by Job Role, Experience range, Education, Location, Notice Period, Status, or Tags",
+      "Switch between Table and Grid views or open Quick View drawer on a candidate",
+      "Select multiple candidates to Bulk Export CSV, Bulk Email, or Assign to Job/Pipeline",
+      "Open Find Duplicates / Merge modal, Edit Candidate, or Delete (HR Admin+)"
+    ]
+  },
+  {
+    "id": "candidate-quick-view-drawer",
+    "title": "Candidate Quick View & Resume Preview Drawer",
+    "path": "/database",
+    "role": "Viewer",
+    "menu": "Click a candidate row or Eye icon in All Candidates (/database)",
+    "needs": "At least one candidate record",
+    "note": "Slide-over drawer on /database displaying parsed summary, contact details, skills, original resume PDF/file preview, and quick action buttons.",
+    "actions": [
+      "Inspect parsed experience, skills, contact details, and resume preview",
+      "Click Open Full Profile (/candidates/:id)",
+      "Click Schedule Interview or Download Formatted Resume"
+    ]
+  },
+  {
+    "id": "candidate-edit-modal",
+    "title": "Edit Candidate Details & Tags",
+    "path": "/database",
+    "role": "HR User",
+    "menu": "Click Edit icon on a candidate row in /database or /candidates/:id",
+    "needs": "An existing candidate record",
+    "note": "Modal opened from /database or /candidates/:id to edit contact fields, experience, salary, notice period, status, and custom tags.",
+    "actions": [
+      "Update candidate name, email, phone, location, CTC/ECTC, notice period, or tags",
+      "Click Save Changes"
+    ]
+  },
+  {
+    "id": "candidate-duplicate-merge-modal",
+    "title": "Find & Merge Duplicate Candidates",
+    "path": "/database",
+    "role": "HR User",
+    "menu": "Click Duplicates button in All Candidates (/database)",
+    "needs": "Multiple candidate records with matching email/phone",
+    "note": "Modal on /database showing duplicate candidate pairs and allowing non-destructive merge.",
+    "actions": [
+      "Scan detected duplicate candidate pairs",
+      "Choose primary candidate record to keep",
+      "Click Merge Records to consolidate resumes, notes, and interviews"
+    ]
+  },
+  {
+    "id": "applications",
+    "title": "Job Applications Inbox",
+    "path": "/applications",
+    "role": "Viewer",
+    "menu": "Sidebar > Candidates > Applications",
+    "needs": null,
+    "actions": [
+      "Filter applications by Job Opening, Current Stage, Source (Careers Page vs Portal), or Date",
+      "Inspect applicant verification status, AI fit score, and screening answers",
+      "Move applicant to another stage, open Candidate 360 profile, or Schedule Interview"
+    ]
+  },
+  {
+    "id": "resume-templates",
+    "title": "Resume Templates & Branded Formatter",
+    "path": "/resume-templates",
+    "role": "Viewer",
+    "menu": "Link from Candidate 360 > Export Branded Resume (hidden from main sidebar)",
+    "needs": "A parsed candidate record",
+    "actions": [
+      "Select a candidate to preview in formatted resume templates",
+      "Choose template layout and toggle contact masking / agency watermark",
+      "Edit summary or section order live",
+      "Download PDF / DOCX branded resume"
+    ]
+  },
+  {
+    "id": "candidate-360",
+    "title": "Candidate 360 Profile",
+    "path": "/candidates/:id",
+    "role": "Viewer",
+    "menu": "Click candidate name from All Candidates, Applications, Pipeline, or Interviews",
+    "needs": "A valid candidate/resume id",
+    "actions": [
+      "Switch tabs: Overview & Resume, Job Matches, Interviews & Evaluations, Activity & Notes",
+      "View original uploaded resume and AI-parsed breakdown",
+      "Add team notes, upload attachments, or download formatted resume",
+      "Move pipeline stage or click Schedule Interview",
+      "Edit candidate details or submit evaluation scores"
+    ]
+  },
+  {
+    "id": "candidates-redirect",
+    "title": "Candidates Legacy Route Redirect",
+    "path": "/candidates",
+    "role": "Viewer",
+    "menu": "Legacy bookmark /candidates",
+    "needs": null,
+    "note": "Redirects automatically to /database.",
+    "actions": [
+      "Auto-redirect to All Candidates (/database)"
+    ]
+  },
+  {
+    "id": "evaluation-list-redirect",
+    "title": "Evaluation Legacy Route Redirect",
+    "path": "/evaluation",
+    "role": "Viewer",
+    "menu": "Legacy bookmark /evaluation",
+    "needs": null,
+    "note": "Redirects automatically to /database.",
+    "actions": [
+      "Auto-redirect to All Candidates (/database)"
+    ]
+  },
+  {
+    "id": "evaluation-detail-redirect",
+    "title": "Candidate Evaluation Legacy Redirect",
+    "path": "/evaluation/:id",
+    "role": "Viewer",
+    "menu": "Legacy bookmark /evaluation/:id",
+    "needs": "A candidate/resume id",
+    "note": "Redirects automatically to /candidates/:id.",
+    "actions": [
+      "Auto-redirect to Candidate 360 (/candidates/:id)"
+    ]
+  },
+  {
+    "id": "jd-match",
+    "title": "JD Match & Candidate Ranking",
+    "path": "/jd-match",
+    "role": "Viewer",
+    "menu": "Sidebar > Candidates > JD Match",
+    "needs": "At least one parsed candidate and either a Job Opening or pasted JD",
+    "actions": [
+      "Select a published/saved Job Opening or paste custom Job Description text",
+      "Adjust matching weights or minimum score threshold",
+      "Click Match Candidates / Re-score to view ranked fit %, matched skills, and gaps",
+      "Expand a candidate row to inspect AI explanation breakdown",
+      "Shortlist into Pipeline, Schedule Interview, or Export match report"
+    ]
+  },
+  {
+    "id": "skill-intelligence",
+    "title": "Skill Intelligence & Skill Matrix",
+    "path": "/skills",
+    "role": "Viewer",
+    "menu": "Sidebar > Candidates > Skill Intelligence",
+    "needs": null,
+    "actions": [
+      "View organization-wide Skill Matrix heatmap across candidates and roles",
+      "Search or filter by skill category, proficiency, or job opening",
+      "Compare candidate skill coverage against role benchmarks",
+      "Add or organize tracked skill taxonomies (HR Admin+)"
+    ]
+  },
+  {
+    "id": "interviews-list",
+    "title": "Interviews Management",
+    "path": "/interviews",
+    "role": "Viewer",
+    "menu": "Sidebar > Interviews",
+    "needs": null,
+    "actions": [
+      "Switch quick tabs: Today, Upcoming, Needs Feedback, All Interviews",
+      "Click + Schedule Interview to book a single or bulk round",
+      "Filter by Search, Interview Type, Status, Verdict, or Stage",
+      "Select multiple rows for Bulk Feedback Update or Email Summary",
+      "Use row action menu: Join Meeting, View Candidate, Give/Update Feedback, Schedule Next Round, Reschedule and Notify, Cancel, Send Email, or Delete (Admin)"
+    ]
+  },
+  {
+    "id": "interview-dashboard-redirect",
+    "title": "Interview Dashboard Legacy Redirect",
+    "path": "/interview-dashboard",
+    "role": "Viewer",
+    "menu": "Legacy bookmark /interview-dashboard",
+    "needs": null,
+    "note": "Redirects automatically to /interviews (which includes Today, Upcoming, and Needs Feedback tabs).",
+    "actions": [
+      "Auto-redirect to /interviews"
+    ]
+  },
+  {
+    "id": "client-feedback-redirect",
+    "title": "Client Feedback Legacy Redirect",
+    "path": "/client-feedback",
+    "role": "Viewer",
+    "menu": "Legacy bookmark /client-feedback",
+    "needs": null,
+    "note": "Redirects automatically to /interviews (Client Evaluator feedback is inside the Evaluation & Feedback modal).",
+    "actions": [
+      "Auto-redirect to /interviews"
+    ]
+  },
+  {
+    "id": "schedule-interview-modal",
+    "title": "Schedule / Edit Interview Form Modal",
+    "path": "/interviews",
+    "role": "HR User",
+    "menu": "Click + Schedule Interview on /interviews, Schedule Next Round, or from Candidate 360 / Pipeline",
+    "needs": "At least one candidate record",
+    "note": "Unified modal (InterviewForm / ScheduleInterviewForm) supporting Schedule, Edit, Reschedule, Next Round, and Bulk Schedule modes.",
+    "actions": [
+      "Select Candidate, Job Title, Interview Type, and Round number",
+      "Pick Date, Time, and Duration (live panel conflict check runs automatically)",
+      "Add Interviewer panel members and optional Client Evaluators",
+      "Enter Meeting Link / Location and Notes for the panel",
+      "Optionally expand More details (platform, HR call verification, job type, attachments)",
+      "Click Schedule / Save changes"
+    ]
+  },
+  {
+    "id": "reschedule-interview-modal",
+    "title": "Reschedule Interview & Notify Modal",
+    "path": "/interviews",
+    "role": "HR User",
+    "menu": "Row menu > Reschedule and notify on /interviews",
+    "needs": "An existing non-cancelled interview",
+    "note": "Uses the unified InterviewForm in Reschedule mode on /interviews.",
+    "actions": [
+      "Pick new Date, Time, and Duration and check panel availability",
+      "Enter Reschedule Reason",
+      "Keep 'Email the candidate and panel about the new time' checked",
+      "Click Reschedule"
+    ]
+  },
+  {
+    "id": "interview-feedback-modal",
+    "title": "Interview Feedback & Skill Evaluation Modal",
+    "path": "/interviews",
+    "role": "Interviewer",
+    "menu": "Row menu > Give Feedback / Update Feedback or Bulk Feedback Update on /interviews",
+    "needs": "At least one scheduled or completed interview",
+    "note": "Workspace modal with tabs: Panel Feedback (Interviewer & Client Evaluators), Skill Assessment (weighted categories + stars), and Document & Notes (salary fit, joining date, attachments, round history).",
+    "actions": [
+      "Select candidate from queue (when evaluating in bulk)",
+      "Tab 1 (Panel Feedback): Rate 1-5 stars, enter strengths/weaknesses/notes, select Recommendation verdict",
+      "Tab 2 (Skill Assessment): Score weighted categories and individual skills",
+      "Tab 3 (Document & Notes): Record salary fit, expected joining date, or attach scorecards",
+      "Click Save Feedback (or Auto-Balance & Save if category weights do not sum to 100%)"
+    ]
+  },
+  {
+    "id": "interview-send-mail-modal",
+    "title": "Send Interview Notification Email Modal",
+    "path": "/interviews",
+    "role": "HR User",
+    "menu": "Row menu > Send email on /interviews",
+    "needs": "An existing interview record",
+    "note": "Modal on /interviews for sending/resending calendar invite emails to the candidate, interviewers, and client evaluators.",
+    "actions": [
+      "Toggle recipients (Candidate, Interviewers, Client Evaluators) and verify emails",
+      "Select Mail Template (or leave Default auto-select)",
+      "Enter Interview Schedule Notes ({{notes}})",
+      "Click OK / Send Email"
+    ]
+  },
+  {
+    "id": "interview-cancel-modal",
+    "title": "Cancel Interview Confirmation Modal",
+    "path": "/interviews",
+    "role": "HR User",
+    "menu": "Row menu > Cancel interview on /interviews",
+    "needs": "An active scheduled or rescheduled interview",
+    "note": "Confirmation dialog on /interviews with optional cancellation reason and email notification toggle.",
+    "actions": [
+      "Review interview summary details",
+      "Enter cancellation reason",
+      "Click Cancel Interview to mark status as CANCELLED"
+    ]
+  },
+  {
+    "id": "interview-calendar",
+    "title": "Interview Calendar",
+    "path": "/interviews/calendar",
+    "role": "Viewer",
+    "menu": "Sidebar > Interviews > Interview Calendar",
+    "needs": null,
+    "actions": [
+      "Switch between Month, Week, Day, and List views",
+      "Filter by Interviewer, Panel, or Status",
+      "Click + Schedule Interview to open inline or modal booking card with conflict detection",
+      "Click an existing calendar event to inspect details or submit feedback"
+    ]
+  },
+  {
+    "id": "interview-panels",
+    "title": "Interview Panels",
+    "path": "/interviews/panels",
+    "role": "Viewer",
+    "menu": "Sidebar > Interviews > Interview Panels",
+    "needs": null,
+    "actions": [
+      "Browse configured reusable Interview Panels and active status",
+      "Click New Panel to create a named panel with code, description, and assigned team members (HR User+)",
+      "Edit or deactivate an existing panel",
+      "Check panel member load and recent assignments"
+    ]
+  },
+  {
+    "id": "interview-evaluations",
+    "title": "Evaluation & Scores Dashboard",
+    "path": "/interviews/evaluations",
+    "role": "Viewer",
+    "menu": "Sidebar > Interviews > Evaluation & Scores",
+    "needs": null,
+    "actions": [
+      "View evaluation summary KPIs (Pending, Submitted, Average Score, Strong Hire count)",
+      "Filter evaluations by Job Opening, Round, Verdict, or Status",
+      "Click Submit Evaluation / View Scorecard to open evaluation form",
+      "Enter weighted category ratings, recommendation verdict, and notes (Interviewer+)"
+    ]
+  },
+  {
+    "id": "recruitment-pipeline",
+    "title": "Recruitment Pipeline (Kanban)",
+    "path": "/pipeline",
+    "role": "Viewer",
+    "menu": "Sidebar > Recruitment Pipeline > Pipeline (Kanban)",
+    "needs": null,
+    "actions": [
+      "Filter board by Job Opening or search candidates",
+      "Drag and drop candidate cards between pipeline stages (Recruiter / Hiring Manager+)",
+      "Click a candidate card to open Quick View / Candidate 360 or move stage via menu",
+      "Download CSV or inspect stage counts and SLA badges"
+    ]
+  },
+  {
+    "id": "pipeline-stage-move-modal",
+    "title": "Pipeline Stage Transition / Rejection / Offer Modal",
+    "path": "/pipeline",
+    "role": "Hiring Manager",
+    "menu": "Drag or click Move Stage into Rejected/Offer/Hold on /pipeline",
+    "needs": "A candidate card in the Recruitment Pipeline",
+    "note": "Modal shown on /pipeline when a target stage requires a reason code, offer details, or confirmation.",
+    "actions": [
+      "Select rejection/hold reason category and optional notes",
+      "Fill offer compensation/joining details when moving to Offer",
+      "Optionally notify candidate",
+      "Click Confirm Move"
+    ]
+  },
+  {
+    "id": "pipeline-analytics",
+    "title": "Pipeline Analytics",
+    "path": "/pipeline?tab=analytics",
+    "role": "Viewer",
+    "menu": "Sidebar > Recruitment Pipeline > Pipeline Analytics",
+    "needs": null,
+    "actions": [
+      "Select Job Opening or date window",
+      "Review Stage Conversion Funnel, Drop-off Rates, and Time-in-Stage averages",
+      "Compare recruiter and department hiring velocity"
+    ]
+  },
+  {
+    "id": "pipeline-stages",
+    "title": "Stage Configuration",
+    "path": "/pipeline?tab=stages",
+    "role": "Recruiter",
+    "menu": "Sidebar > Recruitment Pipeline > Stage Configuration",
+    "needs": null,
+    "actions": [
+      "Reorder pipeline stages up or down",
+      "Add custom stage with name, color, SLA target days, and terminal flag",
+      "Configure required fields or automated triggers per stage",
+      "Click Save Stage Order / Save Pipeline"
+    ]
+  },
+  {
+    "id": "career-page-builder",
+    "title": "Career Page Builder",
+    "path": "/career-page",
+    "role": "Viewer",
+    "menu": "Sidebar > Career Page > Career Page Builder",
+    "needs": null,
+    "actions": [
+      "Toggle Careers Page Live status and copy public link",
+      "Configure Hero headline, subheadline, banner image, and CTA",
+      "Toggle and edit Company Story, Key Metrics, Perks, Team Voices, Hiring Process steps, FAQ, and SEO/Social links",
+      "Click Preview Draft (/careers/:company/preview)",
+      "Click Save Draft or Publish Changes (HR Admin+)"
+    ]
+  },
+  {
+    "id": "career-page-integrate",
+    "title": "Add Careers Page to Your Website & Custom Domains",
+    "path": "/career-page/integrate",
+    "role": "Viewer",
+    "menu": "Sidebar > Career Page > Add to Your Website",
+    "needs": null,
+    "actions": [
+      "Copy shareable agency guide link (/careers/:company/integrate)",
+      "Add and verify a Custom Domain (e.g. careers.yourcompany.com) with CNAME and TXT records",
+      "Copy 2-line HTML embed snippet or React mount component",
+      "Follow platform-specific instructions for WordPress, Wix, Squarespace, and Webflow"
+    ]
+  },
+  {
+    "id": "analytics-reports",
+    "title": "Reports & Analytics",
+    "path": "/analytics",
+    "role": "Viewer",
+    "menu": "Sidebar > Reports & Analytics",
+    "needs": null,
+    "actions": [
+      "Switch between Overview, Hiring Funnel, Sources & Channels, Time-to-Hire, Recruiter Performance, and Custom Reports tabs",
+      "Filter by Date Range, Department, or Job Opening",
+      "Inspect charts and summary metrics",
+      "Click Export CSV / Download Report (Recruiter / HR Admin+)"
+    ]
+  },
+  {
+    "id": "audit-log",
+    "title": "Audit Log",
+    "path": "/audit-log",
+    "role": "HR Admin",
+    "menu": "Sidebar > Audit Log (or Platform Sidebar > Audit Logs)",
+    "needs": null,
+    "actions": [
+      "Switch between Company log and Platform log (Super Admin only)",
+      "Filter by search text, actor email/name, record type (company, user, role, invitation, master), or date range",
+      "Expand any row to inspect field-level From -> To changes and IP address",
+      "Click Refresh or Export CSV"
+    ]
+  },
+  {
+    "id": "settings-company",
+    "title": "Settings — Company Settings & 2FA",
+    "path": "/settings",
+    "role": "HR Admin",
+    "menu": "Sidebar > Settings > Company Settings (/settings?tab=company)",
+    "needs": null,
+    "note": "Default tab when opening /settings (?tab=company).",
+    "actions": [
+      "Update company profile (Name, Industry, Timezone, Address, Contact)",
+      "Toggle workspace feature switches and data retention period",
+      "Click Set Up 2FA under Two-Factor Authentication (TOTP) or Disable 2FA",
+      "Click Save Changes"
+    ]
+  },
+  {
+    "id": "mfa-setup-modal",
+    "title": "Two-Factor Authentication (TOTP) Enrollment Modal",
+    "path": "/settings?tab=company",
+    "role": "HR Admin",
+    "menu": "Settings > Company Settings > Two-Factor Authentication (TOTP) > Set Up 2FA",
+    "needs": null,
+    "note": "Modal opened inside Company Settings allowing the signed-in user to enable TOTP authenticator MFA and save backup codes.",
+    "actions": [
+      "Scan QR code in authenticator app or copy manual secret",
+      "Download/save the 10 single-use backup codes",
+      "Enter 6-digit verification code and click Confirm & Enable 2FA"
+    ]
+  },
+  {
+    "id": "company-users-roles",
+    "title": "Company Users, Roles & Invitations",
+    "path": "/settings?tab=roles",
+    "role": "HR Admin",
+    "menu": "Sidebar > Company Users (or Settings > Users & Roles)",
+    "needs": null,
+    "actions": [
+      "Switch between Team Directory, User Accounts & Roles, Pending Invitations, and Matrix Permissions",
+      "Search or filter users by role or Active status",
+      "Click Invite User or + Add User",
+      "Click Create Role or Edit Role Permissions (Company Admin+)",
+      "Resend or revoke pending invitations, or deactivate user accounts"
+    ]
+  },
+  {
+    "id": "user-invite-modal",
+    "title": "Invite Team Member Modal",
+    "path": "/settings?tab=roles",
+    "role": "HR Admin",
+    "menu": "Click Invite User inside Company Users (/settings?tab=roles)",
+    "needs": "SMTP configured to deliver invite emails (or copy invite link manually)",
+    "note": "Modal opened inside Pending Invitations / Team view to send a tokenized email invitation.",
+    "actions": [
+      "Enter colleague Email address and select Role",
+      "Click Send Invitation",
+      "Copy invitation link if email delivery is unavailable"
+    ]
+  },
+  {
+    "id": "user-account-modal",
+    "title": "Create / Edit User Account Modal",
+    "path": "/settings?tab=roles",
+    "role": "HR Admin",
+    "menu": "Click + Add User or Edit User icon in /settings?tab=roles",
+    "needs": null,
+    "note": "Modal used to create a user directly, assign Role and Department, reset a forgotten password, or toggle Active/Inactive status.",
+    "actions": [
+      "Enter or update Full Name, Email, and Password (leave blank on edit unless resetting password)",
+      "Select Role and Department",
+      "Toggle Account Active Status (Active / Inactive)",
+      "Click Create User or Update User"
+    ]
+  },
+  {
+    "id": "role-editor-modal",
+    "title": "Create / Edit Role Permission Matrix Modal",
+    "path": "/settings?tab=roles",
+    "role": "Company Admin",
+    "menu": "Click + Create Role or Edit Role inside /settings?tab=roles",
+    "needs": null,
+    "note": "Modal showing all 14 modules and granular View/Create/Edit/Delete/Publish/Approve/Export checkboxes.",
+    "actions": [
+      "Enter Role Name and Description",
+      "Check or uncheck module action permissions across the 14 modules",
+      "Click Save Role"
+    ]
+  },
+  {
+    "id": "settings-branding",
+    "title": "Settings — Branding (or Platform Settings for Super Admin)",
+    "path": "/settings?tab=branding",
+    "role": "HR Admin",
+    "menu": "Sidebar > Settings > Branding (or Platform Sidebar > Platform Settings)",
+    "needs": null,
+    "actions": [
+      "Upload company Logo and Favicon",
+      "Pick Primary Color, Accent Color, and Typography/Button styles",
+      "Set custom login welcome message and support contact email",
+      "Super Admin (Platform mode): configure platform name, default MFA policy, and retention defaults",
+      "Click Save Branding"
+    ]
+  },
+  {
+    "id": "settings-email-setup",
+    "title": "Settings — Email Setup (SMTP Configuration)",
+    "path": "/settings?tab=config",
+    "role": "HR Admin",
+    "menu": "Sidebar > Settings > Email Setup",
+    "needs": null,
+    "actions": [
+      "Select Provider preset (Gmail, Outlook/Office 365, Zoho, Amazon SES, Custom SMTP)",
+      "Enter SMTP Host, Port, Encryption (TLS/SSL), Sender Name, From Email, Username, and Password/App Password",
+      "Click Send Test Email to verify delivery",
+      "Click Save Configuration"
+    ]
+  },
+  {
+    "id": "settings-email-templates",
+    "title": "Settings — Email Templates",
+    "path": "/settings?tab=templates",
+    "role": "HR Admin",
+    "menu": "Sidebar > Settings > Email Templates",
+    "needs": null,
+    "actions": [
+      "Select or create an email template (Interview Invite, Reschedule, Rejection, Application Verification, etc.)",
+      "Edit Subject and HTML/text Body using variables such as {{candidate_name}}, {{job_title}}, {{notes}}",
+      "Preview template and click Save Template"
+    ]
+  },
+  {
+    "id": "settings-interview-types",
+    "title": "Settings — Interview Types & Evaluation Categories",
+    "path": "/settings?tab=interviewTypes",
+    "role": "HR Admin",
+    "menu": "Sidebar > Settings > Interview Types",
+    "needs": null,
+    "actions": [
+      "View configured Interview Types (Technical, HR, Managerial, Client Round, Final Round, etc.)",
+      "Click Add Interview Type to define code, name, default duration, and weighted evaluation categories summing to 100%",
+      "Toggle active status or edit categories for an existing type"
+    ]
+  },
+  {
+    "id": "settings-masters",
+    "title": "Settings — Master Data",
+    "path": "/settings?tab=masters",
+    "role": "HR Admin",
+    "menu": "Sidebar > Settings > Master Data (or Platform Sidebar > Master Data)",
+    "needs": null,
+    "actions": [
+      "Switch master categories (Departments, Locations, Sources, Rejection Reasons, Skills, Employment Types)",
+      "Add new item, edit label, or toggle Active/Inactive status",
+      "Super Admin: inspect or seed global platform defaults"
+    ]
+  },
+  {
+    "id": "settings-integrations",
+    "title": "Settings — Integrations & API Keys",
+    "path": "/settings?tab=integration",
+    "role": "HR Admin",
+    "menu": "Sidebar > Settings > Integrations",
+    "needs": null,
+    "actions": [
+      "Create and manage scoped company API keys",
+      "Configure outbound webhooks (URL, signing secret, subscribed events, test ping)",
+      "Review API documentation and copy sample curl requests",
+      "Revoke compromised or unused API keys"
+    ]
+  },
+  {
+    "id": "api-key-create-modal",
+    "title": "Create API Key & Secret Reveal Modal",
+    "path": "/settings?tab=integration",
+    "role": "HR Admin",
+    "menu": "Click Create API Key inside Settings > Integrations (/settings?tab=integration)",
+    "needs": null,
+    "note": "Modal on /settings?tab=integration where the raw key secret is shown once upon creation.",
+    "actions": [
+      "Enter Key Name, expiry option, and permission scopes",
+      "Click Generate Key",
+      "Copy and store the one-time API key secret before closing"
+    ]
+  },
+  {
+    "id": "settings-ai-config",
+    "title": "Settings — AI Configuration",
+    "path": "/settings?tab=ai_config",
+    "role": "HR Admin",
+    "menu": "Tabs bar inside Settings page (/settings > AI Configuration)",
+    "needs": null,
+    "actions": [
+      "Inspect AI parser connection status and active model settings",
+      "Update AI parsing provider/API key and matching weights (Super Admin for global AI put)",
+      "Save AI Configuration"
+    ]
+  },
+  {
+    "id": "settings-app-config",
+    "title": "Settings — App Configuration",
+    "path": "/settings?tab=app_config",
+    "role": "HR Admin",
+    "menu": "Tabs bar inside Settings page (/settings > App Configuration)",
+    "needs": null,
+    "actions": [
+      "Adjust application display defaults and pagination/behavior preferences",
+      "Click Save Preferences"
+    ]
+  }
+]
