@@ -592,7 +592,8 @@ export default function SuperAdminDashboard() {
         <KpiCard
           tone="peach"
           icon={<Briefcase size={17} />}
-          label="Total Jobs"
+          label="Active Jobs"
+          caption="Open for applications"
           value={
             kpis?.active_jobs?.value != null
               ? kpis.active_jobs.value.toLocaleString()
@@ -614,7 +615,8 @@ export default function SuperAdminDashboard() {
         <KpiCard
           tone="teal"
           icon={<Calendar size={17} />}
-          label="Total Interviews"
+          label="Interviews"
+          caption={`Last ${days} days`}
           value={
             kpis?.interviews?.value != null
               ? kpis.interviews.value.toLocaleString()
@@ -625,7 +627,8 @@ export default function SuperAdminDashboard() {
         <KpiCard
           tone="coral"
           icon={<Award size={17} />}
-          label="Total Hires"
+          label="Hires"
+          caption={`Last ${days} days`}
           value={
             kpis?.hires?.value != null ? kpis.hires.value.toLocaleString() : "—"
           }

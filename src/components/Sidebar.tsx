@@ -13,7 +13,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { fetchAllCompanies, switchCompany, type Company } from "../utils/jobsApi";
-import { clearBrandingCache, useTheme } from "../theme/ThemeProvider";
+import { DEFAULT_BRANDING, clearBrandingCache, useTheme } from "../theme/ThemeProvider";
 import { loginPath } from "../theme/brandingCache";
 import {
   PLATFORM_COMPANY_ID,
@@ -433,6 +433,9 @@ function NavGroup({
 
 export function Sidebar() {
   const { branding, logo } = useTheme();
+  // White-label (plan §3): the rail stays white for the default look; a company's own sidebar colour paints it.
+  const railClass =
+    (branding.colors.sidebar_bg || "").toLowerCase() !== DEFAULT_BRANDING.colors.sidebar_bg.toLowerCase() ? "brand-rail" : "";
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const [user] = useState<NavUser | null>(readUser);
@@ -485,7 +488,7 @@ export function Sidebar() {
       {/* Mobile bottom navigation bar */}
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-40 flex justify-between gap-1 overflow-x-auto border-t border-[var(--line)] bg-[var(--surface)] px-1.5 py-1.5 [scrollbar-width:none] md:hidden"
+        className={`fixed inset-x-0 bottom-0 z-40 flex justify-between gap-1 overflow-x-auto border-t border-[var(--line)] bg-[var(--surface)] px-1.5 py-1.5 [scrollbar-width:none] md:hidden ${railClass}`}
       >
         {items.map((item) => (
           <NavLink
@@ -536,7 +539,7 @@ export function Sidebar() {
         {/* Main white floating rail */}
         <nav
           aria-label="Main"
-          className="flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-[26px] bg-[var(--surface)] p-[10px] shadow-[var(--card-shadow)] flex flex-col gap-1"
+          className={`flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-[26px] bg-[var(--surface)] p-[10px] shadow-[var(--card-shadow)] flex flex-col gap-1 ${railClass}`}
         >
           {/* Pin / unpin toggle */}
           <button
@@ -620,7 +623,7 @@ export function Sidebar() {
         {/* Bottom small white rail with Logout */}
         <nav
           aria-label="Account"
-          className="shrink-0 rounded-[26px] bg-[var(--surface)] p-[10px] shadow-[var(--card-shadow)] flex flex-col"
+          className={`shrink-0 rounded-[26px] bg-[var(--surface)] p-[10px] shadow-[var(--card-shadow)] flex flex-col ${railClass}`}
         >
           <button
             ref={logoutRef}
