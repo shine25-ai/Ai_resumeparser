@@ -96,7 +96,7 @@ function CompanySwitcher({ user, collapsed }: { user: NavUser; collapsed: boolea
         aria-label={collapsed ? `Switch workspace (${label})` : "Switch workspace"}
         aria-expanded={open}
         title={collapsed ? `Switch workspace: ${label}` : "Switch workspace"}
-        className={`group relative flex w-full items-center gap-2.5 min-h-[44px] rounded-[14px] border border-[var(--line)] bg-[var(--hover-bg)]/60 text-left text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] cursor-pointer ${
+        className={`group relative flex w-full items-center gap-2.5 min-h-[38px] rounded-[12px] border border-[var(--line)] bg-[var(--hover-bg)]/60 text-left text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] cursor-pointer ${
           collapsed ? "justify-center px-0" : "px-3 py-1.5"
         }`}
       >
@@ -234,9 +234,9 @@ function CollapsedNavItem({
     };
   }, [flyoutOpen]);
 
-  const baseClass = `relative flex items-center justify-center w-full min-h-[50px] rounded-[16px] transition-colors cursor-pointer ${
+  const baseClass = `relative flex items-center justify-center w-full min-h-[40px] rounded-[12px] transition-colors cursor-pointer ${
     active
-      ? "bg-[var(--brand)] text-white shadow-[0_12px_24px_-10px_rgba(0,0,0,0.45)]"
+      ? "bg-[var(--brand)] text-white shadow-[0_10px_20px_-10px_rgba(0,0,0,0.45)]"
       : "text-[var(--ink)] hover:bg-[var(--hover-bg)]"
   }`;
 
@@ -352,7 +352,10 @@ function NavGroup({
   const selfActive =
     pathMatches(item.path, pathname, search) ||
     (item.path.split("?")[0] !== "/" && pathname.startsWith(item.path.split("?")[0] + "/"));
-  const active = childActive || selfActive;
+  const settingsFallbackActive =
+    (item.key === "platform-settings" || item.key === "settings") &&
+    pathname === "/settings";
+  const active = childActive || selfActive || settingsFallbackActive;
   const [open, setOpen] = useState(active);
 
   useEffect(() => {
@@ -512,17 +515,17 @@ export function Sidebar() {
       {/* Desktop floating rail sidebar */}
       <aside
         aria-label="Main navigation"
-        className={`hidden md:flex flex-col gap-[14px] sticky top-6 self-start h-[calc(100vh-48px)] max-h-[960px] z-40 transition-[width] duration-200 shrink-0 ${
-          collapsed ? "w-[76px]" : "w-[236px]"
+        className={`hidden md:flex flex-col gap-[12px] sticky top-6 self-start h-[calc(100vh-48px)] max-h-[960px] z-40 transition-[width] duration-200 shrink-0 ${
+          collapsed ? "w-[60px]" : "w-[236px]"
         }`}
       >
         {/* Top brand logo tile */}
         <Link
           to="/"
           aria-label={`${brandDisplayName} home`}
-          className="h-[56px] shrink-0 flex items-center gap-3 pl-[6px] rounded-[16px]"
+          className={`h-[46px] shrink-0 flex items-center gap-3 rounded-[14px] ${collapsed ? "justify-center" : "pl-[6px]"}`}
         >
-          <span className="w-[44px] h-[44px] rounded-[14px] bg-[var(--brand)] text-white grid place-items-center font-bold text-[20px] shrink-0 overflow-hidden shadow-sm">
+          <span className="w-[42px] h-[42px] rounded-[13px] bg-[var(--brand)] text-white grid place-items-center font-bold text-[18px] shrink-0 overflow-hidden shadow-sm">
             {logo ? (
               <img src={logo} alt={brandDisplayName} className="h-full w-full object-contain bg-white p-1" />
             ) : (
@@ -539,7 +542,7 @@ export function Sidebar() {
         {/* Main white floating rail */}
         <nav
           aria-label="Main"
-          className={`flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-[26px] bg-[var(--surface)] p-[10px] shadow-[var(--card-shadow)] flex flex-col gap-1 ${railClass}`}
+          className={`flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-[22px] bg-[var(--surface)] p-[8px] shadow-[var(--card-shadow)] flex flex-col gap-0.5 ${railClass}`}
         >
           {/* Pin / unpin toggle */}
           <button
@@ -556,11 +559,11 @@ export function Sidebar() {
               }
             }}
             onMouseLeave={() => setPinTooltip(false)}
-            className={`flex items-center gap-3 w-full min-h-[40px] rounded-[14px] text-[var(--muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] transition-colors mb-1 cursor-pointer ${
+            className={`flex items-center gap-3 w-full min-h-[32px] rounded-[10px] text-[var(--muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] transition-colors mb-0.5 cursor-pointer ${
               collapsed ? "justify-center" : "justify-start px-3.5"
             }`}
           >
-            {collapsed ? <Pin size={19} /> : <PinOff size={19} />}
+            {collapsed ? <Pin size={13} /> : <PinOff size={13} />}
             {!collapsed && <span className="text-[14px] font-medium">Unpin sidebar</span>}
           </button>
           {collapsed && pinTooltip && (
@@ -605,7 +608,7 @@ export function Sidebar() {
               to="/companies"
               aria-label="All companies"
               className={({ isActive }) =>
-                `mt-1 flex items-center gap-3 w-full min-h-[50px] rounded-[16px] text-[14.5px] font-medium transition-colors ${
+                `mt-1 flex items-center gap-3 w-full min-h-[40px] rounded-[12px] text-[14.5px] font-medium transition-colors ${
                   collapsed ? "justify-center" : "px-3.5"
                 } ${
                   isActive
@@ -614,7 +617,7 @@ export function Sidebar() {
                 }`
               }
             >
-              <Building2 size={18} />
+              <Building2 size={16} />
               {!collapsed && <span className="truncate">All companies</span>}
             </NavLink>
           )}
@@ -623,7 +626,7 @@ export function Sidebar() {
         {/* Bottom small white rail with Logout */}
         <nav
           aria-label="Account"
-          className={`shrink-0 rounded-[26px] bg-[var(--surface)] p-[10px] shadow-[var(--card-shadow)] flex flex-col ${railClass}`}
+          className={`shrink-0 rounded-[22px] bg-[var(--surface)] p-[8px] shadow-[var(--card-shadow)] flex flex-col ${railClass}`}
         >
           <button
             ref={logoutRef}
@@ -638,11 +641,11 @@ export function Sidebar() {
               }
             }}
             onMouseLeave={() => setLogoutTooltip(false)}
-            className={`flex items-center gap-3 w-full min-h-[50px] rounded-[16px] text-[14.5px] font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)] transition-colors cursor-pointer ${
+            className={`flex items-center gap-3 w-full min-h-[40px] rounded-[12px] text-[14.5px] font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)] transition-colors cursor-pointer ${
               collapsed ? "justify-center" : "justify-start px-3.5"
             }`}
           >
-            <LogOut size={20} />
+            <LogOut size={16} />
             {!collapsed && <span>Logout</span>}
           </button>
           {collapsed && logoutTooltip && (

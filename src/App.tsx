@@ -20,6 +20,8 @@ import AcceptInvite from "./pages/AcceptInvite";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
 import Settings from "./pages/Settings";
+import Users from "./pages/Users";
+import MasterData from "./pages/MasterData";
 import Companies from "./pages/Companies";
 import CreateCompany from "./pages/CreateCompany";
 import Plans from "./pages/Plans";
@@ -128,11 +130,11 @@ export default function App() {
                 <div className="min-h-screen bg-[var(--app-bg)] text-[var(--ink)]">
                   <SessionExpiredModal />
                   <div className="mx-auto max-w-[1440px] md:p-4">
-                    <div className="app-shell min-h-screen md:min-h-[calc(100vh-32px)] grid grid-cols-1 md:grid-cols-[auto_minmax(0,1fr)] md:gap-x-6 px-3 pt-3 pb-24 md:px-7 md:py-6 md:rounded-[32px]">
+                    <div className="app-shell min-h-screen md:h-[calc(100vh-32px)] md:overflow-hidden grid grid-cols-1 md:grid-cols-[auto_minmax(0,1fr)] md:gap-x-6 px-3 pt-3 pb-24 md:px-7 md:py-6 md:rounded-[32px]">
                       <Sidebar />
-                      <div className="min-w-0 flex flex-col">
+                      <div className="min-w-0 min-h-0 flex flex-col">
                         <TopHeader />
-                        <main className="flex-1 min-w-0">
+                        <main className="flex-1 min-w-0 min-h-0 md:overflow-y-auto md:pr-1">
                           <Routes>
                             <Route path="/" element={<Dashboard />} />
                             <Route path="/upload" element={<Upload />} />
@@ -161,6 +163,8 @@ export default function App() {
                             <Route path="/pipeline" element={<RecruitmentPipeline />} />
                             <Route path="/audit-log" element={<AuditLog />} />
                             <Route path="/settings" element={<Settings />} />
+                            <Route path="/users" element={<Users />} />
+                            <Route path="/master-data" element={<MasterData />} />
                             <Route path="/companies" element={<Companies />} />
                             <Route path="/companies/new" element={<CreateCompany />} />
                             <Route path="/platform/plans" element={<Plans />} />

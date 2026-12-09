@@ -59,23 +59,17 @@ const ROLE_LABELS: Record<string, string> = {
 export const roleLabel = (role?: string) =>
   ROLE_LABELS[(role || "").toLowerCase()] || (role ? role.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "User");
 
-const I = 18;
+const I = 16;
 
 export const PLATFORM_NAV: NavItem[] = [
   { key: "dashboard", label: "Dashboard", path: "/", icon: <LayoutDashboard size={I} />, perm: "dashboard" },
-  {
-    key: "companies", label: "Companies", path: "/companies", icon: <Building2 size={I} />, perm: "companies",
-    children: [
-      { label: "All Companies", path: "/companies" },
-      { label: "Create Company", path: "/companies/new" },
-      { label: "Plans & Billing", path: "/platform/plans" },
-    ],
-  },
-  { key: "users", label: "Users", path: "/settings?tab=roles", icon: <Users size={I} />, perm: "settings" },
-  { key: "platform-settings", label: "Platform Settings", path: "/settings?tab=branding", icon: <Settings size={I} />, perm: "settings" },
+  { key: "companies", label: "Companies", path: "/companies", icon: <Building2 size={I} />, perm: "companies" },
+  { key: "users", label: "Users", path: "/users", icon: <Users size={I} />, perm: "settings" },
+  { key: "plans", label: "Plans & Billing", path: "/platform/plans", icon: <CreditCard size={I} />, perm: "companies" },
+  { key: "masters", label: "Master Data", path: "/master-data", icon: <Database size={I} />, perm: "settings" },
   { key: "analytics", label: "Reports & Analytics", path: "/analytics", icon: <BarChart3 size={I} />, perm: "analytics" },
   { key: "audit", label: "Audit Logs", path: "/audit-log", icon: <FileClock size={I} />, perm: "audit-log" },
-  { key: "masters", label: "Master Data", path: "/settings?tab=masters", icon: <Database size={I} />, perm: "settings" },
+  { key: "platform-settings", label: "Platform Settings", path: "/settings", icon: <Settings size={I} />, perm: "settings" },
 ];
 
 export const COMPANY_NAV: NavItem[] = [
@@ -126,7 +120,7 @@ export const COMPANY_NAV: NavItem[] = [
       { label: "Add to Your Website", path: "/career-page/integrate" },
     ],
   },
-  { key: "users", label: "Company Users", path: "/settings?tab=roles", icon: <UserCog size={I} />, perm: "settings" },
+  { key: "users", label: "Company Users", path: "/users", icon: <UserCog size={I} />, perm: "settings" },
   { key: "analytics", label: "Reports & Analytics", path: "/analytics", icon: <BarChart3 size={I} />, perm: "analytics" },
   { key: "audit", label: "Audit Log", path: "/audit-log", icon: <FileClock size={I} />, perm: "audit-log" },
   {
@@ -303,6 +297,10 @@ const COMPANY_PAGE_META: Record<string, PageMeta> = {
     title: "Settings",
     subtitle: "Company-specific configuration and preferences.",
   },
+  "/users": {
+    title: "Company Users",
+    subtitle: "Manage users, roles and permissions for your company.",
+  },
 };
 
 const PLATFORM_PAGE_META: Record<string, PageMeta> = {
@@ -334,6 +332,14 @@ const PLATFORM_PAGE_META: Record<string, PageMeta> = {
     title: "Settings",
     subtitle: "Global configuration, defaults and tenant policies.",
   },
+  "/users": {
+    title: "Users",
+    subtitle: "Platform and tenant users across all companies.",
+  },
+  "/master-data": {
+    title: "Master Data",
+    subtitle: "Global taxonomies shared across all tenants.",
+  },
 };
 
 /**
@@ -342,6 +348,7 @@ const PLATFORM_PAGE_META: Record<string, PageMeta> = {
  * its page is rebuilt and its own heading removed.
  */
 export function usesShellTitle(pathname: string, user: NavUser | null): boolean {
+  if (pathname === "/settings" || pathname === "/users" || pathname === "/master-data") return true;
   if (pathname !== "/") return false;
   return isPlatformMode(user) || String(user?.role || "").toLowerCase() !== "interviewer";
 }

@@ -58,8 +58,12 @@ export function KpiCard({
         </div>
 
         {(caption || delta) && (
-          <div className="mt-auto pt-1 flex items-center justify-between gap-1.5 text-[12.5px] leading-[1.3] text-[var(--muted)]">
-            {caption ? <span className="line-clamp-2">{caption}</span> : <span />}
+          <div
+            className={`mt-auto pt-1 flex items-center gap-1.5 text-[12.5px] leading-[1.3] text-[var(--muted)] ${
+              caption && delta ? "justify-between" : "justify-start"
+            }`}
+          >
+            {caption && <span className="truncate">{caption}</span>}
             {delta && <span className="shrink-0">{delta}</span>}
           </div>
         )}

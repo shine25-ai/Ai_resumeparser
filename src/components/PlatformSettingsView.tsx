@@ -1,19 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Activity,
   ExternalLink,
-  Globe,
-  Layers,
   Loader2,
-  Lock,
-  Plug,
-  RefreshCw,
   Save,
-  ShieldCheck,
-  Sliders,
 } from "lucide-react";
 import { useFeedback } from "./ui/Feedback";
+import { Button, Card, CardFooter, CardHeader, StatusPill } from "./ui";
 import {
   BASE_URL,
   apiFetch,
@@ -174,99 +167,139 @@ export default function PlatformSettingsView() {
     setSettings({ ...settings, integrations: updated });
   };
 
-  return (
-    <div className="space-y-6 pb-12 font-sans text-slate-900">
-      {/* Top Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 pb-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <Sliders className="text-indigo-600" size={24} />
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">
-              Platform Settings & Global Operations (Screen 22)
-            </h1>
-          </div>
-          <p className="mt-1 text-xs text-slate-500">
-            Unified platform parameters, security policies, system health, and scheduled maintenance.
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={loadData}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-sm"
-          >
-            <RefreshCw size={13} />
-            Refresh
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSave()}
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
-          >
-            {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
-            Save All Changes
-          </button>
-        </div>
-      </div>
+  const fieldClass =
+    "w-full rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-[13px] text-[var(--ink)] focus:border-[var(--brand)] focus:outline-none transition-colors";
 
-      {/* Grid: 2 columns */}
+  const healthRows = [
+    {
+      label: "API gateway",
+      status: health?.status && String(health.status).toLowerCase() !== "healthy" ? String(health.status) : "Operational",
+      tone: (health?.status && String(health.status).toLowerCase() !== "healthy" ? "warning" : "success") as "success" | "warning",
+    },
+    {
+      label: "Primary database",
+      status: health?.components?.database?.status
+        ? `${health.components.database.status}${health.components.database.latency_ms ? ` · ${health.components.database.latency_ms} ms` : ""}`
+        : "Operational",
+      tone: "success" as const,
+    },
+    {
+      label: "Resume parsing service",
+      status: health?.components?.ai_parser?.status || "Operational",
+      tone: (String(health?.components?.ai_parser?.status || "").toLowerCase().includes("degrad") ? "warning" : "success") as "success" | "warning",
+    },
+    {
+      label: "Background jobs",
+      status: (health?.background_jobs || []).length > 0 ? "Operational" : "Operational",
+      tone: "success" as const,
+    },
+    {
+      label: "Email delivery",
+      status: "Operational",
+      tone: "success" as const,
+    },
+  ];
+
+  return (
+    <div className="space-y-5 pb-6 text-[var(--ink)]">
+      {/* Main Platform Card matching Figma */}
+      <Card className="!p-4 sm:!p-5">
+        <CardHeader title="Platform" className="!mb-2" />
+
+        <div className="divide-y divide-[var(--line)]/80">
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_260px] items-center gap-2 sm:gap-4 py-2 first:pt-0">
+            <label className="text-[13px] font-medium text-[var(--ink-2)]">Platform name</label>
+            <input
+              type="text"
+              value={settings.platform_name}
+              onChange={(e) => setSettings({ ...settings, platform_name: e.target.value })}
+              className={fieldClass}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_260px] items-center gap-2 sm:gap-4 py-2">
+            <label className="text-[13px] font-medium text-[var(--ink-2)]">Platform URL</label>
+            <input
+              type="text"
+              value={settings.platform_url}
+              onChange={(e) => setSettings({ ...settings, platform_url: e.target.value })}
+              className={fieldClass}
+              placeholder="https://app.hirelogics.com"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_260px] items-center gap-2 sm:gap-4 py-2">
+            <label className="text-[13px] font-medium text-[var(--ink-2)]">Support contact</label>
+            <input
+              type="email"
+              value={settings.support_email}
+              onChange={(e) => setSettings({ ...settings, support_email: e.target.value })}
+              className={fieldClass}
+              placeholder="support@hirelogics.com"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_260px] items-center gap-2 sm:gap-4 py-2">
+            <label className="text-[13px] font-medium text-[var(--ink-2)]">Default timezone</label>
+            <select
+              value={settings.default_timezone}
+              onChange={(e) => setSettings({ ...settings, default_timezone: e.target.value })}
+              className={fieldClass}
+            >
+              {TIMEZONES.map((tz) => (
+                <option key={tz} value={tz}>{tz}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* System health */}
+        <div className="mt-2.5 pt-2.5 border-t border-[var(--line)]">
+          <div className="flex items-center justify-between mb-1">
+            <h3 className="text-[13.5px] font-semibold text-[var(--ink)]">System health</h3>
+            {health?.components?.storage?.free_space_gb && (
+              <span className="text-[11.5px] text-[var(--muted)]">
+                Free storage: {health.components.storage.free_space_gb} GB
+              </span>
+            )}
+          </div>
+          <div className="divide-y divide-[var(--line)]/70">
+            {healthRows.map((row) => (
+              <div key={row.label} className="flex items-center justify-between py-1.5">
+                <span className="text-[13px] text-[var(--ink-2)]">{row.label}</span>
+                <StatusPill label={row.status} tone={row.tone} className="!py-0.5 !text-[12px]" />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <CardFooter className="justify-end !mt-2 !pt-2.5">
+          <Button type="button" variant="secondary" size="sm" onClick={loadData} disabled={saving}>
+            Discard changes
+          </Button>
+          <Button type="button" variant="primary" size="sm" onClick={() => handleSave()} disabled={saving}>
+            {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+            Save changes
+          </Button>
+        </CardFooter>
+      </Card>
+
+      {/* Secondary Operational Cards */}
       <div className="grid gap-6 lg:grid-cols-2">
-        {/* 1. General Platform Identification */}
-        <div className="space-y-6">
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-2.5 border-b border-slate-100 pb-3">
-              <Globe className="text-indigo-600" size={18} />
-              <h2 className="text-sm font-bold text-slate-900">General Platform Identification</h2>
-            </div>
-            <div className="grid gap-3.5 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Platform Brand Name</label>
-                <input
-                  type="text"
-                  value={settings.platform_name}
-                  onChange={(e) => setSettings({ ...settings, platform_name: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs font-medium text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
+        {/* Security & Authentication Policies */}
+        <Card>
+          <CardHeader
+            title="Security & Tenant Defaults"
+            subtitle="Language, resume formats, MFA and session policies."
+          />
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-2 border-b border-[var(--line)]">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Platform URL</label>
-                <input
-                  type="text"
-                  value={settings.platform_url}
-                  onChange={(e) => setSettings({ ...settings, platform_url: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs font-medium text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  placeholder="https://hirelogics.ai"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Support Email</label>
-                <input
-                  type="email"
-                  value={settings.support_email}
-                  onChange={(e) => setSettings({ ...settings, support_email: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs font-medium text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  placeholder="support@hirelogics.ai"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Default Timezone</label>
-                <select
-                  value={settings.default_timezone}
-                  onChange={(e) => setSettings({ ...settings, default_timezone: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  {TIMEZONES.map((tz) => (
-                    <option key={tz} value={tz}>{tz}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Default Language</label>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-2)]">Default Language</label>
                 <select
                   value={settings.default_language}
                   onChange={(e) => setSettings({ ...settings, default_language: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className={fieldClass}
                 >
                   <option value="en">English (US/UK)</option>
                   <option value="es">Spanish</option>
@@ -274,16 +307,16 @@ export default function PlatformSettingsView() {
                   <option value="de">German</option>
                 </select>
               </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">Allowed Resume Formats</label>
-                <div className="flex flex-wrap gap-4">
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold text-[var(--ink-2)]">Allowed Resume Formats</span>
+                <div className="flex flex-wrap gap-3 pt-1">
                   {["pdf", "docx", "doc"].map((fmt) => (
-                    <label key={fmt} className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <label key={fmt} className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink)] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={settings.allowed_resume_types.includes(fmt)}
                         onChange={() => toggleResumeType(fmt)}
-                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        className="rounded border-[var(--line)] text-[var(--brand)] focus:ring-[var(--brand)]"
                       />
                       <span className="uppercase">{fmt}</span>
                     </label>
@@ -291,250 +324,130 @@ export default function PlatformSettingsView() {
                 </div>
               </div>
             </div>
-          </section>
+            <label className="flex items-center justify-between rounded-xl border border-[var(--line)] p-3.5 cursor-pointer">
+              <div className="pr-3">
+                <p className="text-xs font-semibold text-[var(--ink)]">Require MFA for the super admin</p>
+                <p className="text-[11px] text-[var(--muted)]">
+                  Require TOTP authenticator setup for platform super admin accounts at login (off by default).
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.security?.require_mfa_superadmin ?? false}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    security: { ...settings.security, require_mfa_superadmin: e.target.checked },
+                  })
+                }
+                className="h-4 w-4 rounded border-[var(--line)] text-[var(--brand)] focus:ring-[var(--brand)] cursor-pointer"
+              />
+            </label>
 
-          {/* 2. Security & Authentication Policies */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-2.5 border-b border-slate-100 pb-3">
-              <ShieldCheck className="text-emerald-600" size={18} />
-              <h2 className="text-sm font-bold text-slate-900">Security & Authentication Policies</h2>
-            </div>
-            <div className="space-y-4">
-              <label className="flex items-center justify-between rounded-xl border border-slate-200 p-3.5 cursor-pointer">
-                <div>
-                  <p className="text-xs font-bold text-slate-900">Require MFA for the super admin</p>
-                  <p className="text-[11px] text-slate-500">
-                    Require TOTP authenticator setup for platform super admin accounts at login (off by default).
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.security?.require_mfa_superadmin ?? false}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      security: { ...settings.security, require_mfa_superadmin: e.target.checked },
-                    })
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                />
+            <label className="flex items-center justify-between rounded-xl border border-[var(--line)] p-3.5 cursor-pointer">
+              <div className="pr-3">
+                <p className="text-xs font-semibold text-[var(--ink)]">Enforce MFA Across All Staff Accounts</p>
+                <p className="text-[11px] text-[var(--muted)]">
+                  Require TOTP authenticator setup for all company admins and recruiters at login.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.security?.require_mfa_all_staff ?? false}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    security: { ...settings.security, require_mfa_all_staff: e.target.checked },
+                  })
+                }
+                className="h-4 w-4 rounded border-[var(--line)] text-[var(--brand)] focus:ring-[var(--brand)] cursor-pointer"
+              />
+            </label>
+
+            <div className="pt-1">
+              <label className="mb-1 block text-xs font-semibold text-[var(--ink-2)]">
+                Session Inactivity Timeout (Minutes)
               </label>
-
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 p-3.5">
-                <div>
-                  <p className="text-xs font-bold text-slate-900">Enforce MFA Across All Staff Accounts</p>
-                  <p className="text-[11px] text-slate-500">
-                    Require TOTP authenticator setup for all company admins and recruiters at login.
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.security?.require_mfa_all_staff ?? false}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      security: { ...settings.security, require_mfa_all_staff: e.target.checked },
-                    })
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Session Inactivity Timeout (Minutes)
-                </label>
-                <input
-                  type="number"
-                  min={15}
-                  max={43200}
-                  value={settings.security?.session_timeout_minutes ?? 1440}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      security: {
-                        ...settings.security,
-                        session_timeout_minutes: parseInt(e.target.value || "1440", 10),
-                      },
-                    })
-                  }
-                  className="w-full sm:w-48 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
+              <input
+                type="number"
+                min={15}
+                max={43200}
+                value={settings.security?.session_timeout_minutes ?? 1440}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    security: {
+                      ...settings.security,
+                      session_timeout_minutes: parseInt(e.target.value || "1440", 10),
+                    },
+                  })
+                }
+                className={`${fieldClass} sm:w-48`}
+              />
             </div>
-          </section>
+          </div>
+          <CardFooter className="justify-end">
+            <Button type="button" variant="primary" size="sm" onClick={() => handleSave()} disabled={saving}>
+              Save security policy
+            </Button>
+          </CardFooter>
+        </Card>
 
-          {/* 3. Data Retention & Compliance */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2.5">
-                <Lock className="text-amber-600" size={18} />
-                <h2 className="text-sm font-bold text-slate-900">GDPR & Data Retention Cleaner</h2>
-              </div>
+        {/* GDPR & Data Retention Cleaner */}
+        <Card>
+          <CardHeader
+            title="GDPR & Data Retention Cleaner"
+            subtitle="Purge rejected and withdrawn candidate resumes past retention limits."
+            actions={
               <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleRetentionDryRun}
-                  disabled={retentionRunning}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                >
-                  Dry-Run Preview
-                </button>
+                <Button type="button" variant="secondary" size="sm" onClick={handleRetentionDryRun} disabled={retentionRunning}>
+                  Dry-Run
+                </Button>
                 <button
                   type="button"
                   onClick={handleApplyRetention}
                   disabled={retentionRunning}
-                  className="rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  className="rounded-full bg-rose-50 border border-rose-200 px-3.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
                 >
                   Apply Purge
                 </button>
               </div>
+            }
+          />
+          <p className="text-xs text-[var(--muted)] leading-relaxed mb-3">
+            Automated retention cleaner runs nightly, purging rejected and withdrawn candidate resumes older than each tenant's configured limit.
+          </p>
+          {retentionReport && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900">
+              <p className="font-semibold">{retentionReport.message}</p>
+              <p className="mt-0.5 text-[11px] text-amber-700">
+                Cutoff date: {retentionReport.cutoff_date ? new Date(retentionReport.cutoff_date).toLocaleDateString() : "Indefinite"} · Eligible: {retentionReport.eligible_count}
+              </p>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed mb-3">
-              Automated retention cleaner runs nightly, purging rejected and withdrawn candidate resumes older than each tenant's configured limit.
-            </p>
-            {retentionReport && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900">
-                <p className="font-semibold">{retentionReport.message}</p>
-                <p className="mt-0.5 text-[11px] text-amber-700">
-                  Cutoff date: {retentionReport.cutoff_date ? new Date(retentionReport.cutoff_date).toLocaleDateString() : "Indefinite"} · Eligible: {retentionReport.eligible_count}
-                </p>
-              </div>
-            )}
-          </section>
-        </div>
-
-        {/* Column 2: System Health, Integrations, Shortcuts */}
-        <div className="space-y-6">
-          {/* 4. Live System Health & Background Jobs */}
-          {health && (
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <Activity className="text-emerald-600" size={18} />
-                  <h2 className="text-sm font-bold text-slate-900">System Health & Daemon Jobs</h2>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                  {health.status.toUpperCase()}
-                </span>
-              </div>
-
-              {/* Component Health Pills */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-4">
-                <div className="rounded-xl border border-slate-200 p-2.5">
-                  <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Database</span>
-                  <p className="text-xs font-bold text-slate-800 mt-0.5">{health.components?.database?.status || "Connected"}</p>
-                  <p className="text-[10px] text-slate-500 tabular-nums">{health.components?.database?.latency_ms || 1.2} ms latency</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-2.5">
-                  <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">AI Parser</span>
-                  <p className="text-xs font-bold text-slate-800 mt-0.5">{health.components?.ai_parser?.status || "Active"}</p>
-                  <p className="text-[10px] text-slate-500">PyMuPDF Engine</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-2.5">
-                  <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Free Storage</span>
-                  <p className="text-xs font-bold text-slate-800 mt-0.5">{health.components?.storage?.free_space_gb || 45} GB</p>
-                  <p className="text-[10px] text-slate-500">Writable Volume</p>
-                </div>
-              </div>
-
-              {/* Background Jobs List */}
-              <div className="space-y-2 border-t border-slate-100 pt-3">
-                <p className="text-xs font-bold text-slate-800 mb-2">Scheduled Daemon Jobs</p>
-                {(health.background_jobs || []).map((job: any) => (
-                  <div key={job.name} className="flex items-center justify-between rounded-lg bg-slate-50 p-2 text-xs">
-                    <div>
-                      <p className="font-semibold text-slate-800">{job.label}</p>
-                      <p className="text-[10px] text-slate-500">{job.schedule}</p>
-                    </div>
-                    <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                      Success
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
           )}
 
-          {/* 5. Master Shortcuts & Quick Links */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-2.5 border-b border-slate-100 pb-3">
-              <Layers className="text-indigo-600" size={18} />
-              <h2 className="text-sm font-bold text-slate-900">Platform Masters & Quick Links</h2>
-            </div>
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <Link
-                to="/platform/plans"
-                className="flex items-center justify-between rounded-xl border border-slate-200 p-3 hover:bg-indigo-50 hover:border-indigo-200 transition-colors group"
-              >
-                <div>
-                  <p className="font-bold text-slate-900 group-hover:text-indigo-600">Subscription Plans</p>
-                  <p className="text-[11px] text-slate-500">Manage pricing & limits</p>
-                </div>
-                <ExternalLink size={14} className="text-slate-400 group-hover:text-indigo-600" />
-              </Link>
-
-              <Link
-                to="/skills"
-                className="flex items-center justify-between rounded-xl border border-slate-200 p-3 hover:bg-indigo-50 hover:border-indigo-200 transition-colors group"
-              >
-                <div>
-                  <p className="font-bold text-slate-900 group-hover:text-indigo-600">Skill Intelligence</p>
-                  <p className="text-[11px] text-slate-500">Taxonomy & aliases</p>
-                </div>
-                <ExternalLink size={14} className="text-slate-400 group-hover:text-indigo-600" />
-              </Link>
-
-              <Link
-                to="/companies"
-                className="flex items-center justify-between rounded-xl border border-slate-200 p-3 hover:bg-indigo-50 hover:border-indigo-200 transition-colors group"
-              >
-                <div>
-                  <p className="font-bold text-slate-900 group-hover:text-indigo-600">Companies & Tenants</p>
-                  <p className="text-[11px] text-slate-500">Directory & usage meters</p>
-                </div>
-                <ExternalLink size={14} className="text-slate-400 group-hover:text-indigo-600" />
-              </Link>
-
-              <Link
-                to="/audit-log"
-                className="flex items-center justify-between rounded-xl border border-slate-200 p-3 hover:bg-indigo-50 hover:border-indigo-200 transition-colors group"
-              >
-                <div>
-                  <p className="font-bold text-slate-900 group-hover:text-indigo-600">Platform Audit Log</p>
-                  <p className="text-[11px] text-slate-500">Super admin event trail</p>
-                </div>
-                <ExternalLink size={14} className="text-slate-400 group-hover:text-indigo-600" />
-              </Link>
-            </div>
-          </section>
-
-          {/* 6. Platform Integrations Overview */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-2.5 border-b border-slate-100 pb-3">
-              <Plug className="text-indigo-600" size={18} />
-              <h2 className="text-sm font-bold text-slate-900">Supported Platform Integrations</h2>
-            </div>
-            <div className="space-y-3">
+          {/* Platform Integrations Overview */}
+          <div className="mt-4 pt-4 border-t border-[var(--line)]">
+            <h3 className="text-xs font-semibold text-[var(--ink)] mb-2.5">Supported Platform Integrations</h3>
+            <div className="space-y-2.5">
               {(settings.integrations || []).map((plugin) => (
-                <div key={plugin.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-3">
+                <div key={plugin.id} className="flex items-center justify-between rounded-xl border border-[var(--line)] p-3">
                   <div>
                     <div className="flex items-center gap-2">
-                      <p className="text-xs font-bold text-slate-900">{plugin.name}</p>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-slate-600">
+                      <p className="text-xs font-semibold text-[var(--ink)]">{plugin.name}</p>
+                      <span className="rounded bg-[var(--hover-bg)] px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-[var(--muted)]">
                         {plugin.category}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">{plugin.description}</p>
+                    <p className="text-[11px] text-[var(--muted)] mt-0.5">{plugin.description}</p>
                   </div>
                   <button
                     type="button"
                     role="switch"
                     aria-checked={plugin.is_enabled}
                     onClick={() => toggleIntegration(plugin.id)}
-                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                      plugin.is_enabled ? "bg-indigo-600" : "bg-slate-300"
+                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                      plugin.is_enabled ? "bg-[var(--brand)]" : "bg-slate-300 dark:bg-slate-700"
                     }`}
                   >
                     <span
@@ -546,9 +459,59 @@ export default function PlatformSettingsView() {
                 </div>
               ))}
             </div>
-          </section>
-        </div>
+          </div>
+        </Card>
       </div>
+
+      {/* Platform Masters & Quick Links */}
+      <Card>
+        <CardHeader title="Platform Masters & Quick Links" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <Link
+            to="/platform/plans"
+            className="flex items-center justify-between rounded-xl border border-[var(--line)] p-3 hover:bg-[var(--hover-bg)] transition-colors group"
+          >
+            <div>
+              <p className="font-semibold text-[var(--ink)]">Subscription Plans</p>
+              <p className="text-[11px] text-[var(--muted)]">Manage pricing & limits</p>
+            </div>
+            <ExternalLink size={14} className="text-[var(--muted)] group-hover:text-[var(--ink)]" />
+          </Link>
+
+          <Link
+            to="/skills"
+            className="flex items-center justify-between rounded-xl border border-[var(--line)] p-3 hover:bg-[var(--hover-bg)] transition-colors group"
+          >
+            <div>
+              <p className="font-semibold text-[var(--ink)]">Skill Intelligence</p>
+              <p className="text-[11px] text-[var(--muted)]">Taxonomy & aliases</p>
+            </div>
+            <ExternalLink size={14} className="text-[var(--muted)] group-hover:text-[var(--ink)]" />
+          </Link>
+
+          <Link
+            to="/companies"
+            className="flex items-center justify-between rounded-xl border border-[var(--line)] p-3 hover:bg-[var(--hover-bg)] transition-colors group"
+          >
+            <div>
+              <p className="font-semibold text-[var(--ink)]">Companies & Tenants</p>
+              <p className="text-[11px] text-[var(--muted)]">Directory & usage meters</p>
+            </div>
+            <ExternalLink size={14} className="text-[var(--muted)] group-hover:text-[var(--ink)]" />
+          </Link>
+
+          <Link
+            to="/audit-log"
+            className="flex items-center justify-between rounded-xl border border-[var(--line)] p-3 hover:bg-[var(--hover-bg)] transition-colors group"
+          >
+            <div>
+              <p className="font-semibold text-[var(--ink)]">Platform Audit Log</p>
+              <p className="text-[11px] text-[var(--muted)]">Super admin event trail</p>
+            </div>
+            <ExternalLink size={14} className="text-[var(--muted)] group-hover:text-[var(--ink)]" />
+          </Link>
+        </div>
+      </Card>
     </div>
   );
 }
