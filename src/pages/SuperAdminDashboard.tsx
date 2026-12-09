@@ -592,13 +592,13 @@ export default function SuperAdminDashboard() {
         <KpiCard
           tone="peach"
           icon={<Briefcase size={17} />}
-          label="Active Jobs"
-          caption="Open for applications"
+          label="Total Jobs"
           value={
             kpis?.active_jobs?.value != null
               ? kpis.active_jobs.value.toLocaleString()
               : "—"
           }
+          caption={formatDeltaLabel(kpis?.active_jobs?.change_pct) ? undefined : "Open for applications"}
           delta={formatDeltaLabel(kpis?.active_jobs?.change_pct)}
         />
         <KpiCard
@@ -610,28 +610,29 @@ export default function SuperAdminDashboard() {
               ? kpis.total_candidates.value.toLocaleString()
               : "—"
           }
+          caption={formatDeltaLabel(kpis?.total_candidates?.change_pct) ? undefined : "Across all tenants"}
           delta={formatDeltaLabel(kpis?.total_candidates?.change_pct)}
         />
         <KpiCard
           tone="teal"
           icon={<Calendar size={17} />}
-          label="Interviews"
-          caption={`Last ${days} days`}
+          label="Total Interviews"
           value={
             kpis?.interviews?.value != null
               ? kpis.interviews.value.toLocaleString()
               : "—"
           }
+          caption={formatDeltaLabel(kpis?.interviews?.change_pct) ? undefined : `Last ${days} days`}
           delta={formatDeltaLabel(kpis?.interviews?.change_pct)}
         />
         <KpiCard
           tone="coral"
           icon={<Award size={17} />}
-          label="Hires"
-          caption={`Last ${days} days`}
+          label="Total Hires"
           value={
             kpis?.hires?.value != null ? kpis.hires.value.toLocaleString() : "—"
           }
+          caption={formatDeltaLabel(kpis?.hires?.change_pct) ? undefined : `Last ${days} days`}
           delta={formatDeltaLabel(kpis?.hires?.change_pct)}
         />
       </KpiRow>

@@ -14,6 +14,8 @@ const ROUTE_PERMISSION_MAP: Record<string, string> = {
   "/interviews": "interviews",
   "/analytics": "analytics",
   "/settings": "settings",
+  "/users": "settings",
+  "/master-data": "settings",
   "/career-page": "career-page",
   "/audit-log": "audit-log",
 };
